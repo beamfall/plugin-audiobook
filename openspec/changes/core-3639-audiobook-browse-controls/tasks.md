@@ -1,2 +1,2 @@
-- [x] Pin the SDK and declare the localized credit roles, person shelves, and book grids.
+- [x] Pin the SDK and declare the localized credit roles and person shelves.
 - [x] Verify the layout declarations and SDK conformance.

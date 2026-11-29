@@ -28,8 +28,7 @@ Like the rest of Beamfall, it is free and open source, needs no account, and sen
 - Authors, narrators and translators share a single Person entry with a role on each credit, so
   an author who narrates their own book has one entry.
 - Audiobooks keep a resume position. The home layout leads with Continue Listening
-  and Next in Series, and includes Authors, Narrators and Genres shelves. Book grids
-  filter by listening progress or sort by author, series order, date added or last played.
+  and Next in Series, and includes Authors, Narrators and Genres shelves.
 - Titles, summaries, release years, cover art, authors and genres
   can come from the iTunes Search API and Open Library, which need no key, or from Google Books
   with an API key you supply. iTunes and Open Library requests are paced to each service's
