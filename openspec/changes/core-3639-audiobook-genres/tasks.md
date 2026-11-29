@@ -1,2 +1,2 @@
-- [ ] Declare the localized Genres shelf on the audiobook home layout.
-- [ ] Verify the Genres source and titles with the layout test and SDK conformance.
+- [x] Declare the localized Genres shelf on the audiobook home layout.
+- [x] Verify the Genres source and titles with the layout test and SDK conformance.

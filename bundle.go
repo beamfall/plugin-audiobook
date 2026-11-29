@@ -174,6 +174,13 @@ func Bundle() sdk.Bundle {
 				Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: "person"},
 			},
 			{
+				ID:          "genres",
+				Kind:        "shelf",
+				Title:       sdk.LocaleString{"en": "Genres", "fr": "Genres"},
+				ArtworkSlot: "poster",
+				Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: KindGenre},
+			},
+			{
 				ID:          "all-books",
 				Kind:        "grid",
 				Title:       sdk.LocaleString{"en": "All Books", "fr": "Tous les livres"},

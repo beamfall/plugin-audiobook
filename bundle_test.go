@@ -157,6 +157,27 @@ func TestHomeLeadsWithContinueThenNextInSeries(t *testing.T) {
 	t.Fatal("bundle has no home Layout")
 }
 
+func TestHomeGenresShelf(t *testing.T) {
+	for _, layout := range Bundle().Layouts {
+		if layout.ID != "home" {
+			continue
+		}
+		for _, section := range layout.Sections {
+			if section.ID != "genres" {
+				continue
+			}
+			if section.Kind != "shelf" || section.Source.Kind != "entity-items" || section.Source.EntityKind != KindGenre {
+				t.Fatalf("Genres section = %+v, want a shelf of genre entities", section)
+			}
+			if section.Title["en"] != "Genres" || section.Title["fr"] != "Genres" {
+				t.Fatalf("Genres titles = %v, want Genres in English and French", section.Title)
+			}
+			return
+		}
+	}
+	t.Fatal("home layout has no Genres shelf")
+}
+
 // wantBundleVersion is the release semver this head carries: the release step
 // tags the head `v`+wantBundleVersion, so a bundle Version left behind by a
 // tag bump fails here instead of shipping a stale identity.
