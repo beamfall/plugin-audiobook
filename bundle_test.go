@@ -198,30 +198,52 @@ func TestHomeBrowseViews(t *testing.T) {
 		t.Fatal("bundle has no home browse layout")
 	}
 	sections := layouts[home].Sections
-	for _, view := range []struct {
-		id, english, french string
-		creditRole          string
-	}{
-		{id: "authors", english: "Authors", french: "Auteurs", creditRole: "author"},
-		{id: "narrators", english: "Narrators", french: "Narrateurs", creditRole: "narrator"},
-		{id: "all-books", english: "All Books", french: "Tous les livres"},
+	var grids []string
+	for _, section := range sections {
+		if section.Kind == "grid" {
+			grids = append(grids, section.ID)
+		}
+	}
+	if want := []string{"series", "all-books"}; !slices.Equal(grids, want) {
+		t.Fatalf("home grids = %v, want %v", grids, want)
+	}
+	for _, want := range []sdk.SectionSpec{
+		{
+			ID:          "authors",
+			Kind:        "shelf",
+			Title:       sdk.LocaleString{"en": "Authors", "fr": "Auteurs"},
+			ArtworkSlot: "portrait",
+			Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: "person", CreditRole: "author"},
+		},
+		{
+			ID:          "narrators",
+			Kind:        "shelf",
+			Title:       sdk.LocaleString{"en": "Narrators", "fr": "Narrateurs"},
+			ArtworkSlot: "portrait",
+			Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: "person", CreditRole: "narrator"},
+		},
+		{
+			ID:                    "all-books",
+			Kind:                  "grid",
+			Title:                 sdk.LocaleString{"en": "All Books", "fr": "Tous les livres"},
+			ArtworkSlot:           "poster",
+			Source:                sdk.SourceSpec{Kind: "all-items"},
+			ProgressFilterOptions: []string{"any", "not-started", "in-progress", "finished"},
+			DefaultProgressFilter: "any",
+			SortKeyOptions: []sdk.SortKeySpec{
+				{SortKey: "title"},
+				{SortKey: "person-relation", SortCreditRole: "author"},
+				{SortKey: "person-relation", SortCreditRole: "narrator"},
+				{SortKey: "recently-added"},
+				{SortKey: "recently-played"},
+			},
+			DefaultSortKey: &sdk.SortKeySpec{SortKey: "title"},
+		},
 	} {
-		t.Run(view.id, func(t *testing.T) {
-			index := slices.IndexFunc(sections, func(section sdk.SectionSpec) bool { return section.ID == view.id })
+		t.Run(want.ID, func(t *testing.T) {
+			index := slices.IndexFunc(sections, func(section sdk.SectionSpec) bool { return section.ID == want.ID })
 			if index < 0 {
-				t.Fatalf("home layout has no %q section", view.id)
-			}
-			want := sdk.SectionSpec{
-				ID:          view.id,
-				Kind:        "grid",
-				Title:       sdk.LocaleString{"en": view.english, "fr": view.french},
-				ArtworkSlot: "poster",
-				Source:      sdk.SourceSpec{Kind: "all-items"},
-			}
-			if view.creditRole != "" {
-				want.Kind = "shelf"
-				want.ArtworkSlot = "portrait"
-				want.Source = sdk.SourceSpec{Kind: "entity-items", EntityKind: "person", CreditRole: view.creditRole}
+				t.Fatalf("home layout has no %q section", want.ID)
 			}
 			if got := sections[index]; !reflect.DeepEqual(got, want) {
 				t.Fatalf("section = %+v, want %+v", got, want)

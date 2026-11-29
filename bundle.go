@@ -28,8 +28,8 @@ func Bundle() sdk.Bundle {
 	return sdk.Bundle{
 		ID:          "audiobook",
 		Version:     "0.1.4",
-		SDKFloor:    "0.4.7",
-		SDKCeiling:  "0.4.7",
+		SDKFloor:    "0.4.18",
+		SDKCeiling:  "0.4.18",
 		DisplayName: sdk.LocaleString{"en": "Audiobooks", "fr": "Livres audio"},
 		// An audiobook is one Media — display label only, never a schema
 		// identifier.
@@ -186,11 +186,21 @@ func Bundle() sdk.Bundle {
 				Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: KindGenre},
 			},
 			{
-				ID:          "all-books",
-				Kind:        "grid",
-				Title:       sdk.LocaleString{"en": "All Books", "fr": "Tous les livres"},
-				ArtworkSlot: "poster",
-				Source:      sdk.SourceSpec{Kind: "all-items"},
+				ID:                    "all-books",
+				Kind:                  "grid",
+				Title:                 sdk.LocaleString{"en": "All Books", "fr": "Tous les livres"},
+				ArtworkSlot:           "poster",
+				Source:                sdk.SourceSpec{Kind: "all-items"},
+				ProgressFilterOptions: []string{"any", "not-started", "in-progress", "finished"},
+				DefaultProgressFilter: "any",
+				SortKeyOptions: []sdk.SortKeySpec{
+					{SortKey: "title"},
+					{SortKey: "person-relation", SortCreditRole: RoleAuthor},
+					{SortKey: "person-relation", SortCreditRole: RoleNarrator},
+					{SortKey: "recently-added"},
+					{SortKey: "recently-played"},
+				},
+				DefaultSortKey: &sdk.SortKeySpec{SortKey: "title"},
 			},
 		}}},
 		// Official/open scrapers only — no Audible, no Audnexus: Audible has no
