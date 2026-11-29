@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -176,6 +178,68 @@ func TestHomeGenresShelf(t *testing.T) {
 		}
 	}
 	t.Fatal("home layout has no Genres shelf")
+}
+
+func TestBundleCreditRoles(t *testing.T) {
+	want := []sdk.CreditRoleSpec{
+		{ID: "author", Label: sdk.LocaleString{"en": "Author", "fr": "Auteur"}},
+		{ID: "narrator", Label: sdk.LocaleString{"en": "Narrator", "fr": "Narrateur"}},
+		{ID: "translator", Label: sdk.LocaleString{"en": "Translator", "fr": "Traducteur"}},
+	}
+	if got := Bundle().CreditRoles; !reflect.DeepEqual(got, want) {
+		t.Fatalf("credit roles = %+v, want %+v", got, want)
+	}
+}
+
+func TestHomeBrowseViews(t *testing.T) {
+	layouts := Bundle().Layouts
+	home := slices.IndexFunc(layouts, func(layout sdk.LayoutSpec) bool { return layout.ID == "home" })
+	if home < 0 || layouts[home].Role != "browse" {
+		t.Fatal("bundle has no home browse layout")
+	}
+	sections := layouts[home].Sections
+	for _, view := range []struct {
+		id, english, french string
+		creditRole          string
+		progressFilter      string
+		sortKey, sortRole   string
+	}{
+		{id: "authors", english: "Authors", french: "Auteurs", creditRole: "author"},
+		{id: "narrators", english: "Narrators", french: "Narrateurs", creditRole: "narrator"},
+		{id: "all-books", english: "All Books", french: "Tous les livres"},
+		{id: "books-not-started", english: "Not Started", french: "Non commencés", progressFilter: "not-started"},
+		{id: "books-in-progress", english: "In Progress", french: "En cours", progressFilter: "in-progress"},
+		{id: "books-finished", english: "Finished", french: "Terminés", progressFilter: "finished"},
+		{id: "books-by-author", english: "By Author", french: "Par auteur", sortKey: "person-relation", sortRole: "author"},
+		{id: "books-by-series-order", english: "Series Order", french: "Ordre de la série", sortKey: "ordered-container-position"},
+		{id: "books-recently-added", english: "Recently Added Books", french: "Livres ajoutés récemment", sortKey: "recently-added"},
+		{id: "books-recently-played", english: "Recently Played", french: "Écoutés récemment", sortKey: "recently-played"},
+	} {
+		t.Run(view.id, func(t *testing.T) {
+			index := slices.IndexFunc(sections, func(section sdk.SectionSpec) bool { return section.ID == view.id })
+			if index < 0 {
+				t.Fatalf("home layout has no %q section", view.id)
+			}
+			want := sdk.SectionSpec{
+				ID:             view.id,
+				Kind:           "grid",
+				Title:          sdk.LocaleString{"en": view.english, "fr": view.french},
+				ArtworkSlot:    "poster",
+				Source:         sdk.SourceSpec{Kind: "all-items"},
+				ProgressFilter: view.progressFilter,
+				SortKey:        view.sortKey,
+				SortCreditRole: view.sortRole,
+			}
+			if view.creditRole != "" {
+				want.Kind = "shelf"
+				want.ArtworkSlot = "portrait"
+				want.Source = sdk.SourceSpec{Kind: "entity-items", EntityKind: "person", CreditRole: view.creditRole}
+			}
+			if got := sections[index]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("section = %+v, want %+v", got, want)
+			}
+		})
+	}
 }
 
 // wantBundleVersion is the release semver this head carries: the release step

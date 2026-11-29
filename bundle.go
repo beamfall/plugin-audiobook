@@ -42,12 +42,13 @@ func Bundle() sdk.Bundle {
 		// §2.4): it never auto-advances into the next book, nor another item
 		// into it — unlike podcast episodes, which resume but keep queueing.
 		Engagement: sdk.Engagement{ResumeMedia: boolPtr(true), PlaysAlone: true},
-		// Media (the book) fields. Narrator is tags-primary (tags are the
-		// dependable narrator source) — the open scrapers below carry no
-		// narrator — so it lands as a Media field the scan-side tag reader fills;
-		// it is NOT a Person credit relation here because the open scrapers
-		// cannot hydrate it and the embedded tag is a flat string. Core's tag
-		// hydration (MapHydration) additionally writes narrator Person credits.
+		CreditRoles: []sdk.CreditRoleSpec{
+			{ID: RoleAuthor, Label: sdk.LocaleString{"en": "Author", "fr": "Auteur"}},
+			{ID: RoleNarrator, Label: sdk.LocaleString{"en": "Narrator", "fr": "Narrateur"}},
+			{ID: RoleTranslator, Label: sdk.LocaleString{"en": "Translator", "fr": "Traducteur"}},
+		},
+		// The open scrapers do not supply narrators. The scan-side tag reader
+		// fills the text Media field, and MapHydration adds narrator Person credits.
 		// ISBN/ASIN are identification keys the scrapers look up against.
 		MediaFields: []sdk.FieldSpec{
 			{Name: "narrator", Type: "text", Filterable: true,
@@ -67,8 +68,8 @@ func Bundle() sdk.Bundle {
 			{
 				// One Kind for all humans: Author and Narrator
 				// are credit-relation attributes, never separate Kinds — a
-				// self-narrating author (Tina Fey) is ONE Person with two credit
-				// relations. The Person browse split "Wrote"/"Narrated" is the
+				// self-narrating author (Tina Fey) is one Person with both roles.
+				// The Person browse split "Wrote"/"Narrated" uses the
 				// relation `role` attribute, the Music Artist "Albums"/"Appears
 				// on" precedent.
 				Name:              KindPerson,
@@ -82,11 +83,8 @@ func Bundle() sdk.Bundle {
 						Label: sdk.LocaleString{"en": "Biography", "fr": "Biographie"}},
 				},
 				Relations: []sdk.RelationSpec{
-					// Person → Media credit. The `role`
-					// attribute carries "author" | "narrator" | "translator" —
-					// one relation, the attribute distinguishes the credit, so a
-					// self-narrating author is two rows on one Person, never a
-					// duplicate entity. "credit is a relation, never an Entity."
+					// Person → Media credit. The role attribute stores comma-separated
+					// role IDs when the same Person has multiple credits on the book.
 					{Name: RelationCreditedOn, ToKind: sdk.MediaKindName, Attributes: []string{AttributeRole}},
 				},
 			},
@@ -168,10 +166,17 @@ func Bundle() sdk.Bundle {
 			},
 			{
 				ID:          "authors",
-				Kind:        "grid",
+				Kind:        "shelf",
 				Title:       sdk.LocaleString{"en": "Authors", "fr": "Auteurs"},
 				ArtworkSlot: "portrait",
-				Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: "person"},
+				Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: KindPerson, CreditRole: RoleAuthor},
+			},
+			{
+				ID:          "narrators",
+				Kind:        "shelf",
+				Title:       sdk.LocaleString{"en": "Narrators", "fr": "Narrateurs"},
+				ArtworkSlot: "portrait",
+				Source:      sdk.SourceSpec{Kind: "entity-items", EntityKind: KindPerson, CreditRole: RoleNarrator},
 			},
 			{
 				ID:          "genres",
@@ -186,6 +191,64 @@ func Bundle() sdk.Bundle {
 				Title:       sdk.LocaleString{"en": "All Books", "fr": "Tous les livres"},
 				ArtworkSlot: "poster",
 				Source:      sdk.SourceSpec{Kind: "all-items"},
+			},
+			// Each view uses the grid's single progress filter or sort key.
+			{
+				ID:             "books-not-started",
+				Kind:           "grid",
+				Title:          sdk.LocaleString{"en": "Not Started", "fr": "Non commencés"},
+				ArtworkSlot:    "poster",
+				Source:         sdk.SourceSpec{Kind: "all-items"},
+				ProgressFilter: "not-started",
+			},
+			{
+				ID:             "books-in-progress",
+				Kind:           "grid",
+				Title:          sdk.LocaleString{"en": "In Progress", "fr": "En cours"},
+				ArtworkSlot:    "poster",
+				Source:         sdk.SourceSpec{Kind: "all-items"},
+				ProgressFilter: "in-progress",
+			},
+			{
+				ID:             "books-finished",
+				Kind:           "grid",
+				Title:          sdk.LocaleString{"en": "Finished", "fr": "Terminés"},
+				ArtworkSlot:    "poster",
+				Source:         sdk.SourceSpec{Kind: "all-items"},
+				ProgressFilter: "finished",
+			},
+			{
+				ID:             "books-by-author",
+				Kind:           "grid",
+				Title:          sdk.LocaleString{"en": "By Author", "fr": "Par auteur"},
+				ArtworkSlot:    "poster",
+				Source:         sdk.SourceSpec{Kind: "all-items"},
+				SortKey:        "person-relation",
+				SortCreditRole: RoleAuthor,
+			},
+			{
+				ID:          "books-by-series-order",
+				Kind:        "grid",
+				Title:       sdk.LocaleString{"en": "Series Order", "fr": "Ordre de la série"},
+				ArtworkSlot: "poster",
+				Source:      sdk.SourceSpec{Kind: "all-items"},
+				SortKey:     "ordered-container-position",
+			},
+			{
+				ID:          "books-recently-added",
+				Kind:        "grid",
+				Title:       sdk.LocaleString{"en": "Recently Added Books", "fr": "Livres ajoutés récemment"},
+				ArtworkSlot: "poster",
+				Source:      sdk.SourceSpec{Kind: "all-items"},
+				SortKey:     "recently-added",
+			},
+			{
+				ID:          "books-recently-played",
+				Kind:        "grid",
+				Title:       sdk.LocaleString{"en": "Recently Played", "fr": "Écoutés récemment"},
+				ArtworkSlot: "poster",
+				Source:      sdk.SourceSpec{Kind: "all-items"},
+				SortKey:     "recently-played",
 			},
 		}}},
 		// Official/open scrapers only — no Audible, no Audnexus: Audible has no

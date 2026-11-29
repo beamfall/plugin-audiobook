@@ -4,7 +4,7 @@ Ticket CORE-3639.
 
 ## Why
 
-The Authors shelf currently lists all People. Listeners also need a dedicated
+The Authors grid currently lists all People. Listeners also need a dedicated
 Narrators shelf and book views by listening progress, author, series order,
 and recency.
 
