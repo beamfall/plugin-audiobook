@@ -28,6 +28,7 @@ func TestAudiobookshelfStreamMatchesParseForKeysDifferingInCase(t *testing.T) {
 		`{"LibraryItems":[{"id":"b","path":"/b.m4b"}],"MediaProgress":[{"libraryItemId":"b","currentTime":1,"duration":2}]}`,
 		`{"USER":{"MEDIAPROGRESS":[{"libraryItemId":"b","currentTime":1,"duration":2}]},"Items":[{"id":"b","path":"/b.m4b"}]}`,
 		`{"Users":[{"mediaprogress":[{"libraryItemId":"b","currentTime":1,"duration":2}]}]}`,
+		`{"mediaProgress":[],"user":{"mediaProgress":null},"users":[{}, {"mediaProgress":[{"libraryItemId":"b"}]}]}`,
 	} {
 		source := NewAudiobookshelfSource(writeAudiobookshelfFixture(t, body))
 		want, err := ParseAudiobookshelfExport(strings.NewReader(body))
@@ -38,6 +39,24 @@ func TestAudiobookshelfStreamMatchesParseForKeysDifferingInCase(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: stream = %#v, %v; want %#v", body, got, err, want)
 		}
+	}
+}
+
+func TestAudiobookshelfRejectsMixedProgressSectionsBeforeEmitting(t *testing.T) {
+	for name, body := range map[string]string{
+		"top-level and single user": `{"mediaProgress":[{"path":"/a.m4b"}],"user":{"mediaProgress":[{"path":"/b.m4b"}]}}`,
+		"top-level and listed user": `{"users":[{"mediaProgress":[{"path":"/b.m4b"}]}],"mediaProgress":[{"path":"/a.m4b"}]}`,
+		"single and listed users":   `{"user":{"mediaProgress":[{"path":"/a.m4b"}]},"users":[{"mediaProgress":[{"path":"/b.m4b"}]}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if items, err := ParseAudiobookshelfExport(strings.NewReader(body)); !errors.Is(err, errAudiobookshelfMultipleProgressSources) || len(items) != 0 {
+				t.Errorf("ParseAudiobookshelfExport = %d items, %v; want no items and a multiple-source error", len(items), err)
+			}
+			source := NewAudiobookshelfSource(writeAudiobookshelfFixture(t, body))
+			if items, err := collectAudiobookshelfStream(source); !errors.Is(err, errAudiobookshelfMultipleProgressSources) || len(items) != 0 {
+				t.Errorf("stream = %d items, %v; want no items and a multiple-source error", len(items), err)
+			}
+		})
 	}
 }
 

@@ -28,6 +28,7 @@ const (
 )
 
 var errAudiobookshelfExportTooLarge = errors.New("audiobookshelf export exceeds 64 MB size limit")
+var errAudiobookshelfMultipleProgressSources = errors.New("audiobookshelf export contains progress for multiple users or sections")
 
 type audiobookshelfSource struct {
 	path string
@@ -78,18 +79,11 @@ func (s audiobookshelfSource) Stream(
 	if kind != '{' {
 		return errors.New("audiobookshelf export must be a JSON array or object")
 	}
-	paths, progressUsers, err := inspectAudiobookshelfEnvelope(ctx, s.path)
+	paths, section, err := inspectAudiobookshelfEnvelope(ctx, s.path)
 	if err != nil {
 		return err
 	}
-	if progressUsers > 1 {
-		return errors.New("audiobookshelf export contains progress for multiple users")
-	}
-	for _, section := range []audiobookshelfProgressSection{
-		audiobookshelfTopProgress,
-		audiobookshelfSingleUser,
-		audiobookshelfUsers,
-	} {
+	if section != audiobookshelfNoProgress {
 		if err := streamAudiobookshelfEnvelopeSection(ctx, s.path, section, paths, pager, &row); err != nil {
 			return err
 		}
@@ -100,7 +94,8 @@ func (s audiobookshelfSource) Stream(
 type audiobookshelfProgressSection uint8
 
 const (
-	audiobookshelfTopProgress audiobookshelfProgressSection = iota
+	audiobookshelfNoProgress audiobookshelfProgressSection = iota
+	audiobookshelfTopProgress
 	audiobookshelfSingleUser
 	audiobookshelfUsers
 )
@@ -135,7 +130,7 @@ func audiobookshelfRootKind(path string) (byte, error) {
 func inspectAudiobookshelfEnvelope(
 	ctx context.Context,
 	path string,
-) (map[string]string, int, error) {
+) (map[string]string, audiobookshelfProgressSection, error) {
 	f, err := openAudiobookshelfImport(path)
 	if err != nil {
 		return nil, 0, err
@@ -152,6 +147,7 @@ func inspectAudiobookshelfEnvelope(
 	libraryPaths := map[string]string{}
 	itemPaths := map[string]string{}
 	progressUsers := 0
+	selected := audiobookshelfNoProgress
 	seen := map[string]bool{}
 	for decoder.More() {
 		if err := ctx.Err(); err != nil {
@@ -168,18 +164,36 @@ func inspectAudiobookshelfEnvelope(
 			return nil, 0, errAudiobookshelfDuplicateKey
 		}
 		seen[field] = true
+		var count int
+		var section audiobookshelfProgressSection
 		switch field {
 		case "libraryItems":
 			err = collectAudiobookshelfPaths(ctx, decoder, libraryPaths)
 		case "items":
 			err = collectAudiobookshelfPaths(ctx, decoder, itemPaths)
+		case "mediaProgress":
+			section = audiobookshelfTopProgress
+			count, err = countAudiobookshelfArray(decoder)
+			count = min(count, 1)
+		case "user":
+			section = audiobookshelfSingleUser
+			var hasProgress bool
+			hasProgress, err = audiobookshelfUserHasProgress(decoder)
+			if hasProgress {
+				count = 1
+			}
 		case "users":
-			progressUsers, err = countAudiobookshelfProgressUsers(ctx, decoder)
+			section = audiobookshelfUsers
+			count, err = countAudiobookshelfProgressUsers(ctx, decoder)
 		default:
 			err = skipAudiobookshelfJSONValue(decoder)
 		}
 		if err != nil {
 			return nil, 0, err
+		}
+		if count > 0 {
+			progressUsers += count
+			selected = section
 		}
 	}
 	if _, err := decoder.Token(); err != nil {
@@ -188,10 +202,13 @@ func inspectAudiobookshelfEnvelope(
 	if err := audiobookshelfJSONEOF(decoder); err != nil {
 		return nil, 0, err
 	}
+	if progressUsers > 1 {
+		return nil, audiobookshelfNoProgress, errAudiobookshelfMultipleProgressSources
+	}
 	for id, path := range itemPaths {
 		libraryPaths[id] = path
 	}
-	return libraryPaths, progressUsers, nil
+	return libraryPaths, selected, nil
 }
 
 func collectAudiobookshelfPaths(
@@ -716,19 +733,23 @@ func ParseAudiobookshelfExport(r io.Reader) ([]sdk.ForeignItem, error) {
 			return nil, fmt.Errorf("parse audiobookshelf export: %w", err)
 		}
 		progress = export.MediaProgress
-		if export.User != nil {
-			progress = append(progress, export.User.MediaProgress...)
-		}
 		progressUsers := 0
+		if len(progress) > 0 {
+			progressUsers++
+		}
+		if export.User != nil && len(export.User.MediaProgress) > 0 {
+			progressUsers++
+			progress = export.User.MediaProgress
+		}
 		for _, user := range export.Users {
 			if len(user.MediaProgress) == 0 {
 				continue
 			}
 			progressUsers++
-			progress = append(progress, user.MediaProgress...)
+			progress = user.MediaProgress
 		}
 		if progressUsers > 1 {
-			return nil, errors.New("audiobookshelf export contains progress for multiple users")
+			return nil, errAudiobookshelfMultipleProgressSources
 		}
 		for _, item := range append(export.LibraryItems, export.Items...) {
 			if item.ID != "" && item.Path != "" {
@@ -815,8 +836,14 @@ func parseAudiobookshelfTime(raw json.RawMessage) (time.Time, error) {
 	}
 	// Audiobookshelf timestamps are milliseconds since Unix epoch. Accept
 	// second-resolution fixtures as well for older exports.
-	if value > 10_000_000_000 {
-		return time.UnixMilli(value), nil
+	var parsed time.Time
+	if value < -10_000_000_000 || value > 10_000_000_000 {
+		parsed = time.UnixMilli(value)
+	} else {
+		parsed = time.Unix(value, 0)
 	}
-	return time.Unix(value, 0), nil
+	if year := parsed.Year(); year < 0 || year > 9999 {
+		return time.Time{}, errors.New("timestamp is outside the supported year range")
+	}
+	return parsed, nil
 }
