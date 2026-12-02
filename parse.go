@@ -78,7 +78,7 @@ var (
 	// ("100 Years of Solitude", "1984") — see the package "Known heuristic
 	// limitations" note before tightening this.
 	reLeadingOrdinal      = regexp.MustCompile(`(?i)^(?:track|chapter|part|disc|cd|ch|pt)?[ ._-]*(\d{1,4})(?:\b|_)`)
-	reFilenameDiscTrack   = regexp.MustCompile(`(?i)^(?:disc|disk|cd)[ ._-]*(\d{1,3})[ ._/-]+(?:track|chapter|part|ch|pt)?[ ._-]*(\d{1,4})(?:\b|_)`)
+	reFilenameDiscTrack   = regexp.MustCompile(`(?i)^(?:disc|disk|cd|tape)[ ._-]*(\d{1,3})[ ._/-]+(?:track|chapter|part|ch|pt)?[ ._-]*(\d{1,4})(?:\b|_)`)
 	reTrailingPartOrdinal = regexp.MustCompile(`(?i)(?:^|[ ._(-]+)(?:part|chapter|track|pt|ch)[ ._-]*(\d{1,4})[\)\s]*$`)
 	reKeywordOrdinalOnly  = regexp.MustCompile(`(?i)^(track|chapter|part|disc|disk|cd|ch|pt)[ ._-]*0*(\d{1,4})$`)
 	reDigitsOnly          = regexp.MustCompile(`^0*(\d{1,4})$`)
