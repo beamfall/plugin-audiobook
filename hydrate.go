@@ -424,12 +424,18 @@ func sortRoles(roles []string) {
 
 func seriesRelation(tags map[string]string, path string) (HydrationRelation, bool) {
 	folderName, folderSequence := seriesFromFolder(path)
-	name := html.UnescapeString(firstNonEmpty(firstTag(tags, "series", "mvnm", "grouping"), folderName))
+	var name string
+	for _, candidate := range []string{tags["series"], tags["mvnm"], tags["grouping"], folderName} {
+		name = strings.Join(strings.Fields(html.UnescapeString(candidate)), " ")
+		if name != "" {
+			break
+		}
+	}
 	if name == "" {
 		return HydrationRelation{}, false
 	}
 	relation := HydrationRelation{
-		From: HydrationEntity{Kind: KindSeries, Title: strings.Join(strings.Fields(name), " ")},
+		From: HydrationEntity{Kind: KindSeries, Title: name},
 		Name: RelationContainsBook,
 	}
 	sequence, sortOrder := normaliseSequence(firstNonEmpty(sequenceTag(tags), folderSequence))
