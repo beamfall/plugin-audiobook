@@ -442,6 +442,8 @@ func TestDiscMarkersInAlbumTagsAndFilenamesJoinOneBook(t *testing.T) {
 			{"01 - Chronicle (Disk 3).mp3", 30001},
 			{"CD1 - 02 - Chronicle.mp3", 10002},
 			{"03 - Chronicle - Disc 2.mp3", 20003},
+			{"Tape 2 - 01.mp3", 20001},
+			{"Tape 2 - 02.mp3", 20002},
 		}
 		for _, tc := range cases {
 			got, ok := parser.ParseWithContext(dir+"/"+tc.file, sdk.ParseProbe{HasAudio: true}, multi)
