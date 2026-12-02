@@ -8,12 +8,27 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/beamfall/plugin-sdk/sdktest"
 )
+
+func TestAudiobookshelfNumericTimestamps(t *testing.T) {
+	want := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
+	for _, raw := range []string{"-2208988800000", "-2208988800"} {
+		if got, err := parseAudiobookshelfTime(json.RawMessage(raw)); err != nil || !got.Equal(want) {
+			t.Errorf("parseAudiobookshelfTime(%s) = %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"9223372036854775807", "-9223372036854775808"} {
+		if _, err := parseAudiobookshelfTime(json.RawMessage(raw)); err == nil {
+			t.Errorf("parseAudiobookshelfTime(%s) accepted an unencodable date", raw)
+		}
+	}
+}
 
 func TestAudiobookshelfFixtureMapsWatchStateAndIsRerunStable(t *testing.T) {
 	fixture := []byte(`{
@@ -192,6 +207,35 @@ func TestAudiobookshelfStreamRejectsMultipleProgressUsers(t *testing.T) {
 	}
 	if _, err := collectAudiobookshelfStream(NewAudiobookshelfSource(path)); err == nil {
 		t.Fatal("Stream returned nil error for multiple progress-bearing users")
+	}
+}
+
+func BenchmarkAudiobookshelfStreamEnvelope(b *testing.B) {
+	const rows = 5000
+	var body strings.Builder
+	body.WriteString(`{"user":{"mediaProgress":[`)
+	for i := range rows {
+		if i != 0 {
+			body.WriteByte(',')
+		}
+		fmt.Fprintf(&body, `{"libraryItemId":"book-%d","path":"/%d.m4b","currentTime":1}`, i, i)
+	}
+	body.WriteString(`]}}`)
+	path := filepath.Join(b.TempDir(), "export.json")
+	if err := os.WriteFile(path, []byte(body.String()), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	source := audiobookshelfSource{path: path}
+	for b.Loop() {
+		count := 0
+		err := source.Stream(context.Background(), "", func(_ context.Context, page []sdk.ForeignItem, _ string) error {
+			count += len(page)
+			return nil
+		})
+		if err != nil || count != rows {
+			b.Fatalf("stream emitted %d items, %v; want %d items", count, err, rows)
+		}
 	}
 }
 
