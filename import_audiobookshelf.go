@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	sdk "github.com/beamfall/plugin-sdk"
@@ -151,6 +152,7 @@ func inspectAudiobookshelfEnvelope(
 	libraryPaths := map[string]string{}
 	itemPaths := map[string]string{}
 	progressUsers := 0
+	seen := map[string]bool{}
 	for decoder.More() {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
@@ -159,7 +161,14 @@ func inspectAudiobookshelfEnvelope(
 		if err != nil {
 			return nil, 0, err
 		}
-		switch key {
+		field := audiobookshelfField(key, "libraryItems", "items", "users", "mediaProgress", "user")
+		// encoding/json keeps only the last of a repeated key, which the
+		// forward-only streaming passes cannot honor, so refuse the export.
+		if field != "" && seen[field] {
+			return nil, 0, errAudiobookshelfDuplicateKey
+		}
+		seen[field] = true
+		switch field {
 		case "libraryItems":
 			err = collectAudiobookshelfPaths(ctx, decoder, libraryPaths)
 		case "items":
@@ -256,12 +265,17 @@ func audiobookshelfUserHasProgress(decoder *json.Decoder) (bool, error) {
 		return false, errors.New("audiobookshelf user must be an object")
 	}
 	hasProgress := false
+	seenProgress := false
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
 			return false, err
 		}
-		if key == "mediaProgress" {
+		if audiobookshelfField(key, "mediaProgress") != "" {
+			if seenProgress {
+				return false, errAudiobookshelfDuplicateKey
+			}
+			seenProgress = true
 			var count int
 			count, err = countAudiobookshelfArray(decoder)
 			hasProgress = count > 0
@@ -346,12 +360,13 @@ func streamAudiobookshelfEnvelopeSection(
 		if err != nil {
 			return err
 		}
+		field := audiobookshelfField(key, "mediaProgress", "user", "users")
 		switch {
-		case section == audiobookshelfTopProgress && key == "mediaProgress":
+		case section == audiobookshelfTopProgress && field == "mediaProgress":
 			err = streamAudiobookshelfProgress(ctx, decoder, paths, pager, row)
-		case section == audiobookshelfSingleUser && key == "user":
+		case section == audiobookshelfSingleUser && field == "user":
 			err = streamAudiobookshelfUser(ctx, decoder, paths, pager, row)
-		case section == audiobookshelfUsers && key == "users":
+		case section == audiobookshelfUsers && field == "users":
 			err = streamAudiobookshelfUsers(ctx, decoder, paths, pager, row)
 		default:
 			err = skipAudiobookshelfJSONValue(decoder)
@@ -364,6 +379,25 @@ func streamAudiobookshelfEnvelopeSection(
 		return err
 	}
 	return audiobookshelfJSONEOF(decoder)
+}
+
+var errAudiobookshelfDuplicateKey = errors.New("audiobookshelf export repeats a JSON key")
+
+// audiobookshelfField returns the entry of fields that the object key token
+// names, or "" when it names none. It ignores case like encoding/json, which
+// ParseAudiobookshelfExport uses on the same document, so the streaming
+// passes accept exactly the keys the in-memory parse does.
+func audiobookshelfField(key json.Token, fields ...string) string {
+	name, ok := key.(string)
+	if !ok {
+		return ""
+	}
+	for _, field := range fields {
+		if strings.EqualFold(name, field) {
+			return field
+		}
+	}
+	return ""
 }
 
 func audiobookshelfJSONEOF(decoder *json.Decoder) error {
@@ -419,12 +453,17 @@ func streamAudiobookshelfUser(
 	if start != json.Delim('{') {
 		return errors.New("audiobookshelf user must be an object")
 	}
+	seenProgress := false
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
 			return err
 		}
-		if key == "mediaProgress" {
+		if audiobookshelfField(key, "mediaProgress") != "" {
+			if seenProgress {
+				return errAudiobookshelfDuplicateKey
+			}
+			seenProgress = true
 			err = streamAudiobookshelfProgress(ctx, decoder, paths, pager, row)
 		} else {
 			err = skipAudiobookshelfJSONValue(decoder)
