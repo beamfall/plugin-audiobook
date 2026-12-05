@@ -782,10 +782,7 @@ func inertHTMLTagOrAutolinkEnd(value string, start int) (int, bool) {
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "mailto:") {
 		return end, true
 	}
-	name := inside
-	if strings.HasPrefix(name, "/") {
-		name = name[1:]
-	}
+	name := strings.TrimPrefix(inside, "/")
 	if name == "" || !isASCIIAlpha(name[0]) {
 		return 0, false
 	}
