@@ -29,10 +29,11 @@ heading SHALL remain in an introductory section.
 
 ### Requirement: Hashes and identifiers are deterministic
 
-The source digest SHALL be SHA-256 over the exact admitted bytes. The content digest SHALL be
-SHA-256 over a documented canonical encoding of normalized semantic content and SHALL exclude the
-source digest. Section and Paragraph identifiers SHALL be stable for the same normalized Document
-and SHALL distinguish identical text at different source positions.
+The source digest SHALL be SHA-256 over the exact admitted bytes. Semantic text SHALL be normalized
+to Unicode NFC before the content digest is derived. The content digest SHALL be SHA-256 over a
+documented canonical encoding of normalized semantic content and SHALL exclude the source digest.
+Section and Paragraph identifiers SHALL be stable for the same normalized Document and SHALL
+distinguish identical text at different source positions.
 
 #### Scenario: Equivalent run is repeated
 
@@ -48,9 +49,12 @@ and SHALL distinguish identical text at different source positions.
 ### Requirement: Text admission fails closed and remains bounded
 
 Plain text and Markdown input SHALL be valid UTF-8 after an optional UTF-8 BOM, SHALL contain no
-NUL byte or disallowed binary control byte, and SHALL fit the configured positive byte, character,
-section and paragraph limits. A limit or validation failure SHALL produce no partial Document.
-The implementation SHALL also enforce fixed hard ceilings that callers cannot raise.
+NUL byte, disallowed binary control, bidi override/isolate or unsafe default-ignorable format
+character, and SHALL fit the configured positive byte, character, section and paragraph limits.
+A title SHALL also fit its own fixed small byte and character ceilings independent of source input
+limits. A limit or validation failure SHALL produce no partial Document. The implementation SHALL
+also enforce fixed hard ceilings that callers cannot raise and SHALL revalidate every normalized
+title, heading and paragraph after markup/entity decoding.
 
 #### Scenario: Binary is disguised as text
 
