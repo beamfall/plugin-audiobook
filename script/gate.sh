@@ -37,7 +37,11 @@ run_fuzz() {
     exit 1
   fi
 
-  expected="$(printf '%s\n' FuzzParseAudiobookshelfExport FuzzParseFilename | LC_ALL=C sort)"
+  expected="$(printf '%s\n' \
+    FuzzNormalizeDocumentMarkdown \
+    FuzzNormalizeDocumentText \
+    FuzzParseAudiobookshelfExport \
+    FuzzParseFilename | LC_ALL=C sort)"
   listed="$(go test -list '^Fuzz[A-Za-z0-9_]*$' .)"
   targets="$(printf '%s\n' "$listed" | awk '/^Fuzz[A-Za-z0-9_]*$/ { print }' | LC_ALL=C sort)"
   if [ "$targets" != "$expected" ]; then
@@ -48,7 +52,11 @@ run_fuzz() {
     exit 1
   fi
 
-  for target in FuzzParseAudiobookshelfExport FuzzParseFilename; do
+  for target in \
+    FuzzNormalizeDocumentMarkdown \
+    FuzzNormalizeDocumentText \
+    FuzzParseAudiobookshelfExport \
+    FuzzParseFilename; do
     GOMAXPROCS=2 go test -run '^$' -fuzz "^${target}$" -fuzztime="$fuzz_time" .
   done
 }

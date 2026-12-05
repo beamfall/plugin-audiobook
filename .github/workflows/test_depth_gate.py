@@ -15,7 +15,12 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "conformance.yml"
 GATE = ROOT / "script" / "gate.sh"
 FLOORS = ROOT / "testing" / "coverage-floor.json"
-FUZZ_TARGETS = {"FuzzParseAudiobookshelfExport", "FuzzParseFilename"}
+FUZZ_TARGETS = {
+    "FuzzNormalizeDocumentMarkdown",
+    "FuzzNormalizeDocumentText",
+    "FuzzParseAudiobookshelfExport",
+    "FuzzParseFilename",
+}
 TOTAL_RE = re.compile(r"^total:\s+\(statements\)\s+([0-9]+(?:\.[0-9]+)?)%$")
 
 
