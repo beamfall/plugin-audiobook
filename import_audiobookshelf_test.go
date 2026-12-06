@@ -210,8 +210,8 @@ func TestAudiobookshelfStreamRejectsMultipleProgressUsers(t *testing.T) {
 	}
 }
 
-func BenchmarkAudiobookshelfStreamEnvelope(b *testing.B) {
-	const rows = 5000
+func BenchmarkAudiobookshelfStreamLargeEnvelope(b *testing.B) {
+	const rows = 50_000
 	var body strings.Builder
 	body.WriteString(`{"user":{"mediaProgress":[`)
 	for i := range rows {
@@ -221,11 +221,13 @@ func BenchmarkAudiobookshelfStreamEnvelope(b *testing.B) {
 		fmt.Fprintf(&body, `{"libraryItemId":"book-%d","path":"/%d.m4b","currentTime":1}`, i, i)
 	}
 	body.WriteString(`]}}`)
+	payload := body.String()
 	path := filepath.Join(b.TempDir(), "export.json")
-	if err := os.WriteFile(path, []byte(body.String()), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(payload), 0o600); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
+	b.SetBytes(int64(len(payload)))
 	source := audiobookshelfSource{path: path}
 	for b.Loop() {
 		count := 0

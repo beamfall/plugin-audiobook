@@ -307,8 +307,10 @@ func TestNormalizeDocumentEnforcesEveryLimit(t *testing.T) {
 }
 
 func TestNormalizeDocumentRejectsInvalidLimitsAndFormat(t *testing.T) {
-	if _, err := NormalizeDocument(DocumentFormat("pdf"), []byte{0xff}, "bad\x00title", DocumentLimits{MaxBytes: -1}); !errors.Is(err, ErrDocumentFormat) {
-		t.Fatalf("format should fail before unrelated validation, got %v", err)
+	for _, format := range []DocumentFormat{"pdf", "xml", "zip", "epub"} {
+		if _, err := NormalizeDocument(format, []byte{0xff}, "bad\x00title", DocumentLimits{MaxBytes: -1}); !errors.Is(err, ErrDocumentFormat) {
+			t.Errorf("format %q should fail before unrelated validation, got %v", format, err)
+		}
 	}
 	if _, err := NormalizeDocument(DocumentFormatText, []byte("text"), "", DocumentLimits{MaxBytes: -1}); !errors.Is(err, ErrDocumentInvalidLimit) {
 		t.Fatalf("negative limit error = %v", err)
