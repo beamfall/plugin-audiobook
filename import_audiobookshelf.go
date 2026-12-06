@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	sdk "github.com/beamfall/plugin-sdk"
 )
@@ -25,10 +27,24 @@ const (
 	maxAudiobookshelfExportBytes = 64 << 20
 	audiobookshelfPageItems      = 256
 	audiobookshelfIDScheme       = "audiobookshelf"
+	maxAudiobookshelfRecords     = 250_000
+	maxAudiobookshelfJSONDepth   = 128
+	maxAudiobookshelfIDBytes     = 4 << 10
+	maxAudiobookshelfPathBytes   = 16 << 10
+	maxAudiobookshelfTimeBytes   = 256
 )
 
 var errAudiobookshelfExportTooLarge = errors.New("audiobookshelf export exceeds 64 MB size limit")
 var errAudiobookshelfMultipleProgressSources = errors.New("audiobookshelf export contains progress for multiple users or sections")
+var errAudiobookshelfLimit = errors.New("audiobookshelf export exceeds an ingestion limit")
+var errAudiobookshelfUnsafeFile = errors.New("audiobookshelf export must be one regular non-symlink file")
+var errAudiobookshelfConflictingPath = errors.New("audiobookshelf item id maps to conflicting paths")
+
+func newAudiobookshelfJSONDecoder(r io.Reader) *json.Decoder {
+	decoder := json.NewDecoder(r)
+	decoder.UseNumber()
+	return decoder
+}
 
 type audiobookshelfSource struct {
 	path string
@@ -39,15 +55,12 @@ func (audiobookshelfSource) Categories() []string {
 }
 
 func (s audiobookshelfSource) Items(ctx context.Context) ([]sdk.ForeignItem, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	f, err := os.Open(s.path)
-	if err != nil {
-		return nil, fmt.Errorf("open audiobookshelf export: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	return ParseAudiobookshelfExport(f)
+	items := make([]sdk.ForeignItem, 0)
+	err := s.Stream(ctx, "", func(_ context.Context, page []sdk.ForeignItem, _ string) error {
+		items = append(items, page...)
+		return nil
+	})
+	return items, err
 }
 
 func (s audiobookshelfSource) Stream(
@@ -58,20 +71,37 @@ func (s audiobookshelfSource) Stream(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	kind, err := audiobookshelfRootKind(s.path)
+	f, err := openAudiobookshelfImport(s.path)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = f.Close() }()
 	pager, err := newAudiobookshelfPageEmitter(ctx, checkpoint, emit)
 	if err != nil {
 		return err
 	}
+	return streamAudiobookshelfReader(ctx, f, pager)
+}
+
+func streamAudiobookshelfReader(
+	ctx context.Context,
+	reader io.ReadSeeker,
+	pager *audiobookshelfPageEmitter,
+) error {
 	row := 0
+	kind, err := audiobookshelfRootKind(ctx, reader)
+	if err != nil {
+		return err
+	}
 	if kind == 0 || kind == 'n' {
 		return pager.finish()
 	}
 	if kind == '[' {
-		if err := streamAudiobookshelfArray(ctx, s.path, nil, pager, &row); err != nil {
+		paths, err := inspectAudiobookshelfRootArray(ctx, reader)
+		if err != nil {
+			return err
+		}
+		if err := streamAudiobookshelfArray(ctx, reader, paths, pager, &row); err != nil {
 			return err
 		}
 		return pager.finish()
@@ -79,16 +109,31 @@ func (s audiobookshelfSource) Stream(
 	if kind != '{' {
 		return errors.New("audiobookshelf export must be a JSON array or object")
 	}
-	paths, section, err := inspectAudiobookshelfEnvelope(ctx, s.path)
+	paths, section, err := inspectAudiobookshelfEnvelope(ctx, reader)
 	if err != nil {
 		return err
 	}
 	if section != audiobookshelfNoProgress {
-		if err := streamAudiobookshelfEnvelopeSection(ctx, s.path, section, paths, pager, &row); err != nil {
+		if err := streamAudiobookshelfEnvelopeSection(ctx, reader, section, paths, pager, &row); err != nil {
 			return err
 		}
 	}
 	return pager.finish()
+}
+
+func inspectAudiobookshelfRootArray(ctx context.Context, reader io.ReadSeeker) (map[string]string, error) {
+	if err := resetAudiobookshelfImport(ctx, reader); err != nil {
+		return nil, err
+	}
+	decoder := newAudiobookshelfJSONDecoder(io.LimitReader(reader, maxAudiobookshelfExportBytes+1))
+	paths := make(map[string]string)
+	if _, err := countAudiobookshelfArray(ctx, decoder, paths); err != nil {
+		return nil, err
+	}
+	if err := audiobookshelfJSONEOF(decoder); err != nil {
+		return nil, err
+	}
+	return paths, nil
 }
 
 type audiobookshelfProgressSection uint8
@@ -100,13 +145,11 @@ const (
 	audiobookshelfUsers
 )
 
-func audiobookshelfRootKind(path string) (byte, error) {
-	f, err := openAudiobookshelfImport(path)
-	if err != nil {
+func audiobookshelfRootKind(ctx context.Context, reader io.ReadSeeker) (byte, error) {
+	if err := resetAudiobookshelfImport(ctx, reader); err != nil {
 		return 0, err
 	}
-	defer func() { _ = f.Close() }()
-	decoder := json.NewDecoder(io.LimitReader(f, maxAudiobookshelfExportBytes+1))
+	decoder := newAudiobookshelfJSONDecoder(io.LimitReader(reader, maxAudiobookshelfExportBytes+1))
 	token, err := decoder.Token()
 	if err == io.EOF {
 		return 0, nil
@@ -129,14 +172,12 @@ func audiobookshelfRootKind(path string) (byte, error) {
 
 func inspectAudiobookshelfEnvelope(
 	ctx context.Context,
-	path string,
+	reader io.ReadSeeker,
 ) (map[string]string, audiobookshelfProgressSection, error) {
-	f, err := openAudiobookshelfImport(path)
-	if err != nil {
+	if err := resetAudiobookshelfImport(ctx, reader); err != nil {
 		return nil, 0, err
 	}
-	defer func() { _ = f.Close() }()
-	decoder := json.NewDecoder(io.LimitReader(f, maxAudiobookshelfExportBytes+1))
+	decoder := newAudiobookshelfJSONDecoder(io.LimitReader(reader, maxAudiobookshelfExportBytes+1))
 	start, err := decoder.Token()
 	if err != nil {
 		return nil, 0, err
@@ -149,6 +190,7 @@ func inspectAudiobookshelfEnvelope(
 	progressUsers := 0
 	selected := audiobookshelfNoProgress
 	seen := map[string]bool{}
+	itemRows := 0
 	for decoder.More() {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
@@ -168,25 +210,25 @@ func inspectAudiobookshelfEnvelope(
 		var section audiobookshelfProgressSection
 		switch field {
 		case "libraryItems":
-			err = collectAudiobookshelfPaths(ctx, decoder, libraryPaths)
+			err = collectAudiobookshelfPaths(ctx, decoder, libraryPaths, &itemRows)
 		case "items":
-			err = collectAudiobookshelfPaths(ctx, decoder, itemPaths)
+			err = collectAudiobookshelfPaths(ctx, decoder, itemPaths, &itemRows)
 		case "mediaProgress":
 			section = audiobookshelfTopProgress
-			count, err = countAudiobookshelfArray(decoder)
+			count, err = countAudiobookshelfArray(ctx, decoder, libraryPaths)
 			count = min(count, 1)
 		case "user":
 			section = audiobookshelfSingleUser
 			var hasProgress bool
-			hasProgress, err = audiobookshelfUserHasProgress(decoder)
+			hasProgress, err = audiobookshelfUserHasProgress(ctx, decoder, libraryPaths)
 			if hasProgress {
 				count = 1
 			}
 		case "users":
 			section = audiobookshelfUsers
-			count, err = countAudiobookshelfProgressUsers(ctx, decoder)
+			count, err = countAudiobookshelfProgressUsers(ctx, decoder, libraryPaths)
 		default:
-			err = skipAudiobookshelfJSONValue(decoder)
+			err = skipAudiobookshelfJSONValue(ctx, decoder)
 		}
 		if err != nil {
 			return nil, 0, err
@@ -206,7 +248,9 @@ func inspectAudiobookshelfEnvelope(
 		return nil, audiobookshelfNoProgress, errAudiobookshelfMultipleProgressSources
 	}
 	for id, path := range itemPaths {
-		libraryPaths[id] = path
+		if err := addAudiobookshelfPath(libraryPaths, id, path); err != nil {
+			return nil, 0, err
+		}
 	}
 	return libraryPaths, selected, nil
 }
@@ -215,6 +259,7 @@ func collectAudiobookshelfPaths(
 	ctx context.Context,
 	decoder *json.Decoder,
 	paths map[string]string,
+	rows *int,
 ) error {
 	start, err := decoder.Token()
 	if err != nil {
@@ -230,19 +275,39 @@ func collectAudiobookshelfPaths(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var item audiobookshelfItem
-		if err := decoder.Decode(&item); err != nil {
+		item, err := decodeAudiobookshelfItem(ctx, decoder)
+		if err != nil {
 			return err
 		}
+		(*rows)++
+		if *rows > maxAudiobookshelfRecords {
+			return fmt.Errorf("%w: item mappings > %d", errAudiobookshelfLimit, maxAudiobookshelfRecords)
+		}
+		if item.ID != "" {
+			if err := validateAudiobookshelfIdentifier(item.ID); err != nil {
+				return err
+			}
+		}
+		if item.Path != "" {
+			if err := validateAudiobookshelfPath(item.Path); err != nil {
+				return err
+			}
+		}
 		if item.ID != "" && item.Path != "" {
-			paths[item.ID] = item.Path
+			if err := addAudiobookshelfPath(paths, item.ID, item.Path); err != nil {
+				return err
+			}
 		}
 	}
 	_, err = decoder.Token()
 	return err
 }
 
-func countAudiobookshelfProgressUsers(ctx context.Context, decoder *json.Decoder) (int, error) {
+func countAudiobookshelfProgressUsers(
+	ctx context.Context,
+	decoder *json.Decoder,
+	paths map[string]string,
+) (int, error) {
 	start, err := decoder.Token()
 	if err != nil {
 		return 0, err
@@ -254,11 +319,16 @@ func countAudiobookshelfProgressUsers(ctx context.Context, decoder *json.Decoder
 		return 0, errors.New("audiobookshelf users must be an array")
 	}
 	users := 0
+	rows := 0
 	for decoder.More() {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		hasProgress, err := audiobookshelfUserHasProgress(decoder)
+		rows++
+		if rows > maxAudiobookshelfRecords {
+			return 0, fmt.Errorf("%w: users > %d", errAudiobookshelfLimit, maxAudiobookshelfRecords)
+		}
+		hasProgress, err := audiobookshelfUserHasProgress(ctx, decoder, paths)
 		if err != nil {
 			return 0, err
 		}
@@ -270,7 +340,11 @@ func countAudiobookshelfProgressUsers(ctx context.Context, decoder *json.Decoder
 	return users, err
 }
 
-func audiobookshelfUserHasProgress(decoder *json.Decoder) (bool, error) {
+func audiobookshelfUserHasProgress(
+	ctx context.Context,
+	decoder *json.Decoder,
+	paths map[string]string,
+) (bool, error) {
 	start, err := decoder.Token()
 	if err != nil {
 		return false, err
@@ -284,6 +358,9 @@ func audiobookshelfUserHasProgress(decoder *json.Decoder) (bool, error) {
 	hasProgress := false
 	seenProgress := false
 	for decoder.More() {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		key, err := decoder.Token()
 		if err != nil {
 			return false, err
@@ -294,10 +371,10 @@ func audiobookshelfUserHasProgress(decoder *json.Decoder) (bool, error) {
 			}
 			seenProgress = true
 			var count int
-			count, err = countAudiobookshelfArray(decoder)
+			count, err = countAudiobookshelfArray(ctx, decoder, paths)
 			hasProgress = count > 0
 		} else {
-			err = skipAudiobookshelfJSONValue(decoder)
+			err = skipAudiobookshelfJSONValue(ctx, decoder)
 		}
 		if err != nil {
 			return false, err
@@ -307,7 +384,11 @@ func audiobookshelfUserHasProgress(decoder *json.Decoder) (bool, error) {
 	return hasProgress, err
 }
 
-func countAudiobookshelfArray(decoder *json.Decoder) (int, error) {
+func countAudiobookshelfArray(
+	ctx context.Context,
+	decoder *json.Decoder,
+	paths map[string]string,
+) (int, error) {
 	start, err := decoder.Token()
 	if err != nil {
 		return 0, err
@@ -320,10 +401,20 @@ func countAudiobookshelfArray(decoder *json.Decoder) (int, error) {
 	}
 	count := 0
 	for decoder.More() {
-		if err := skipAudiobookshelfJSONValue(decoder); err != nil {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		progress, err := decodeAudiobookshelfProgress(ctx, decoder)
+		if err != nil {
 			return 0, err
 		}
 		count++
+		if count > maxAudiobookshelfRecords {
+			return 0, fmt.Errorf("%w: progress rows > %d", errAudiobookshelfLimit, maxAudiobookshelfRecords)
+		}
+		if _, err := progress.foreignItem(paths); err != nil {
+			return 0, fmt.Errorf("audiobookshelf progress row %d: %w", count, err)
+		}
 	}
 	_, err = decoder.Token()
 	return count, err
@@ -331,17 +422,15 @@ func countAudiobookshelfArray(decoder *json.Decoder) (int, error) {
 
 func streamAudiobookshelfArray(
 	ctx context.Context,
-	path string,
+	reader io.ReadSeeker,
 	paths map[string]string,
 	pager *audiobookshelfPageEmitter,
 	row *int,
 ) error {
-	f, err := openAudiobookshelfImport(path)
-	if err != nil {
+	if err := resetAudiobookshelfImport(ctx, reader); err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	decoder := json.NewDecoder(io.LimitReader(f, maxAudiobookshelfExportBytes+1))
+	decoder := newAudiobookshelfJSONDecoder(io.LimitReader(reader, maxAudiobookshelfExportBytes+1))
 	if err := streamAudiobookshelfProgress(ctx, decoder, paths, pager, row); err != nil {
 		return err
 	}
@@ -350,18 +439,16 @@ func streamAudiobookshelfArray(
 
 func streamAudiobookshelfEnvelopeSection(
 	ctx context.Context,
-	path string,
+	reader io.ReadSeeker,
 	section audiobookshelfProgressSection,
 	paths map[string]string,
 	pager *audiobookshelfPageEmitter,
 	row *int,
 ) error {
-	f, err := openAudiobookshelfImport(path)
-	if err != nil {
+	if err := resetAudiobookshelfImport(ctx, reader); err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	decoder := json.NewDecoder(io.LimitReader(f, maxAudiobookshelfExportBytes+1))
+	decoder := newAudiobookshelfJSONDecoder(io.LimitReader(reader, maxAudiobookshelfExportBytes+1))
 	start, err := decoder.Token()
 	if err != nil {
 		return err
@@ -386,7 +473,7 @@ func streamAudiobookshelfEnvelopeSection(
 		case section == audiobookshelfUsers && field == "users":
 			err = streamAudiobookshelfUsers(ctx, decoder, paths, pager, row)
 		default:
-			err = skipAudiobookshelfJSONValue(decoder)
+			err = skipAudiobookshelfJSONValue(ctx, decoder)
 		}
 		if err != nil {
 			return err
@@ -401,9 +488,8 @@ func streamAudiobookshelfEnvelopeSection(
 var errAudiobookshelfDuplicateKey = errors.New("audiobookshelf export repeats a JSON key")
 
 // audiobookshelfField returns the entry of fields that the object key token
-// names, or "" when it names none. It ignores case like encoding/json, which
-// ParseAudiobookshelfExport uses on the same document, so the streaming
-// passes accept exactly the keys the in-memory parse does.
+// names, or "" when it names none. It ignores case like encoding/json so all
+// streaming inspection and emission passes interpret field names identically.
 func audiobookshelfField(key json.Token, fields ...string) string {
 	name, ok := key.(string)
 	if !ok {
@@ -472,6 +558,9 @@ func streamAudiobookshelfUser(
 	}
 	seenProgress := false
 	for decoder.More() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		key, err := decoder.Token()
 		if err != nil {
 			return err
@@ -483,7 +572,7 @@ func streamAudiobookshelfUser(
 			seenProgress = true
 			err = streamAudiobookshelfProgress(ctx, decoder, paths, pager, row)
 		} else {
-			err = skipAudiobookshelfJSONValue(decoder)
+			err = skipAudiobookshelfJSONValue(ctx, decoder)
 		}
 		if err != nil {
 			return err
@@ -514,8 +603,11 @@ func streamAudiobookshelfProgress(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var progress audiobookshelfProgress
-		if err := decoder.Decode(&progress); err != nil {
+		if *row >= maxAudiobookshelfRecords {
+			return fmt.Errorf("%w: progress rows > %d", errAudiobookshelfLimit, maxAudiobookshelfRecords)
+		}
+		progress, err := decodeAudiobookshelfProgress(ctx, decoder)
+		if err != nil {
 			return err
 		}
 		(*row)++
@@ -532,6 +624,13 @@ func streamAudiobookshelfProgress(
 }
 
 func openAudiobookshelfImport(path string) (*os.File, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect audiobookshelf export: %w", err)
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return nil, errAudiobookshelfUnsafeFile
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open audiobookshelf export: %w", err)
@@ -541,11 +640,74 @@ func openAudiobookshelfImport(path string) (*os.File, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	if info.Size() > maxAudiobookshelfExportBytes {
+	if !info.Mode().IsRegular() || !os.SameFile(before, info) {
+		_ = f.Close()
+		return nil, errAudiobookshelfUnsafeFile
+	}
+	after, err := os.Lstat(path)
+	if err != nil || after.Mode()&os.ModeSymlink != 0 || !after.Mode().IsRegular() ||
+		!os.SameFile(after, info) {
+		_ = f.Close()
+		return nil, errAudiobookshelfUnsafeFile
+	}
+	if info.Size() < 0 || info.Size() > maxAudiobookshelfExportBytes {
 		_ = f.Close()
 		return nil, errAudiobookshelfExportTooLarge
 	}
 	return f, nil
+}
+
+func resetAudiobookshelfImport(ctx context.Context, reader io.ReadSeeker) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := reader.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind audiobookshelf export: %w", err)
+	}
+	return nil
+}
+
+func addAudiobookshelfPath(paths map[string]string, id, path string) error {
+	if err := validateAudiobookshelfIdentifier(id); err != nil {
+		return err
+	}
+	if err := validateAudiobookshelfPath(path); err != nil {
+		return err
+	}
+	if existing, ok := paths[id]; ok && existing != path {
+		return fmt.Errorf("%w: %q", errAudiobookshelfConflictingPath, id)
+	}
+	paths[id] = path
+	return nil
+}
+
+func validateAudiobookshelfIdentifier(id string) error {
+	if id == "" || !utf8.ValidString(id) || len(id) > maxAudiobookshelfIDBytes {
+		return fmt.Errorf("%w: invalid item id", errAudiobookshelfLimit)
+	}
+	for _, r := range id {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%w: item id contains a control character", errAudiobookshelfLimit)
+		}
+	}
+	return nil
+}
+
+func validateAudiobookshelfPath(path string) error {
+	if path == "" || !utf8.ValidString(path) || len(path) > maxAudiobookshelfPathBytes {
+		return fmt.Errorf("%w: invalid item path", errAudiobookshelfLimit)
+	}
+	for _, r := range path {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%w: item path contains a control character", errAudiobookshelfLimit)
+		}
+	}
+	for _, segment := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return fmt.Errorf("%w: item path contains parent traversal", errAudiobookshelfLimit)
+		}
+	}
+	return nil
 }
 
 type audiobookshelfPageEmitter struct {
@@ -612,7 +774,10 @@ func (p *audiobookshelfPageEmitter) flush() error {
 	return nil
 }
 
-func skipAudiobookshelfJSONValue(decoder *json.Decoder) error {
+func skipAudiobookshelfJSONValue(ctx context.Context, decoder *json.Decoder) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	token, err := decoder.Token()
 	if err != nil {
 		return err
@@ -621,27 +786,35 @@ func skipAudiobookshelfJSONValue(decoder *json.Decoder) error {
 	if !ok {
 		return nil
 	}
-	switch delim {
-	case '{':
-		for decoder.More() {
-			if _, err := decoder.Token(); err != nil {
-				return err
-			}
-			if err := skipAudiobookshelfJSONValue(decoder); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for decoder.More() {
-			if err := skipAudiobookshelfJSONValue(decoder); err != nil {
-				return err
-			}
-		}
-	default:
+	if delim != '{' && delim != '[' {
 		return errors.New("audiobookshelf export has an unexpected JSON delimiter")
 	}
-	_, err = decoder.Token()
-	return err
+	depth := 1
+	for depth > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		token, err = decoder.Token()
+		if err != nil {
+			return err
+		}
+		nested, ok := token.(json.Delim)
+		if !ok {
+			continue
+		}
+		switch nested {
+		case '{', '[':
+			depth++
+			if depth > maxAudiobookshelfJSONDepth {
+				return fmt.Errorf("%w: JSON depth > %d", errAudiobookshelfLimit, maxAudiobookshelfJSONDepth)
+			}
+		case '}', ']':
+			depth--
+		default:
+			return errors.New("audiobookshelf export has an unexpected JSON delimiter")
+		}
+	}
+	return nil
 }
 
 func importCheckpoint(checkpoint string) (int, error) {
@@ -649,7 +822,7 @@ func importCheckpoint(checkpoint string) (int, error) {
 		return 0, nil
 	}
 	index, err := strconv.Atoi(checkpoint)
-	if err != nil || index < 0 {
+	if err != nil || index < 0 || index > maxAudiobookshelfRecords {
 		return 0, fmt.Errorf("invalid audiobookshelf checkpoint %q", checkpoint)
 	}
 	return index, nil
@@ -676,18 +849,6 @@ func (*Parser) MigrationSource(importerID string, _ []string, path string) (sdk.
 	return NewImportSource(path), true
 }
 
-type audiobookshelfExport struct {
-	MediaProgress []audiobookshelfProgress `json:"mediaProgress"`
-	User          *audiobookshelfUser      `json:"user"`
-	Users         []audiobookshelfUser     `json:"users"`
-	LibraryItems  []audiobookshelfItem     `json:"libraryItems"`
-	Items         []audiobookshelfItem     `json:"items"`
-}
-
-type audiobookshelfUser struct {
-	MediaProgress []audiobookshelfProgress `json:"mediaProgress"`
-}
-
 type audiobookshelfItem struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
@@ -704,6 +865,192 @@ type audiobookshelfProgress struct {
 	LastUpdate    json.RawMessage `json:"lastUpdate"`
 }
 
+func decodeAudiobookshelfItem(ctx context.Context, decoder *json.Decoder) (audiobookshelfItem, error) {
+	start, err := decoder.Token()
+	if err != nil {
+		return audiobookshelfItem{}, err
+	}
+	if start == nil {
+		return audiobookshelfItem{}, nil
+	}
+	if start != json.Delim('{') {
+		return audiobookshelfItem{}, errors.New("audiobookshelf item must be an object")
+	}
+	var item audiobookshelfItem
+	var seen uint8
+	for decoder.More() {
+		if err := ctx.Err(); err != nil {
+			return audiobookshelfItem{}, err
+		}
+		key, err := decoder.Token()
+		if err != nil {
+			return audiobookshelfItem{}, err
+		}
+		field := audiobookshelfField(key, "id", "path")
+		var bit uint8
+		switch field {
+		case "id":
+			bit = 1 << 0
+		case "path":
+			bit = 1 << 1
+		}
+		if bit != 0 && seen&bit != 0 {
+			return audiobookshelfItem{}, errAudiobookshelfDuplicateKey
+		}
+		seen |= bit
+		switch field {
+		case "id":
+			item.ID, err = decodeAudiobookshelfString(decoder)
+		case "path":
+			item.Path, err = decodeAudiobookshelfString(decoder)
+		default:
+			err = skipAudiobookshelfJSONValue(ctx, decoder)
+		}
+		if err != nil {
+			return audiobookshelfItem{}, err
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return audiobookshelfItem{}, err
+	}
+	return item, nil
+}
+
+func decodeAudiobookshelfProgress(
+	ctx context.Context,
+	decoder *json.Decoder,
+) (audiobookshelfProgress, error) {
+	start, err := decoder.Token()
+	if err != nil {
+		return audiobookshelfProgress{}, err
+	}
+	if start == nil {
+		return audiobookshelfProgress{}, nil
+	}
+	if start != json.Delim('{') {
+		return audiobookshelfProgress{}, errors.New("audiobookshelf progress row must be an object")
+	}
+	var progress audiobookshelfProgress
+	var seen uint16
+	for decoder.More() {
+		if err := ctx.Err(); err != nil {
+			return audiobookshelfProgress{}, err
+		}
+		key, err := decoder.Token()
+		if err != nil {
+			return audiobookshelfProgress{}, err
+		}
+		field := audiobookshelfField(
+			key, "libraryItemId", "mediaItemId", "path", "mediaPath",
+			"currentTime", "duration", "isFinished", "lastUpdate")
+		var bit uint16
+		switch field {
+		case "libraryItemId":
+			bit = 1 << 0
+		case "mediaItemId":
+			bit = 1 << 1
+		case "path":
+			bit = 1 << 2
+		case "mediaPath":
+			bit = 1 << 3
+		case "currentTime":
+			bit = 1 << 4
+		case "duration":
+			bit = 1 << 5
+		case "isFinished":
+			bit = 1 << 6
+		case "lastUpdate":
+			bit = 1 << 7
+		}
+		if bit != 0 && seen&bit != 0 {
+			return audiobookshelfProgress{}, errAudiobookshelfDuplicateKey
+		}
+		seen |= bit
+		switch field {
+		case "libraryItemId":
+			progress.LibraryItemID, err = decodeAudiobookshelfString(decoder)
+		case "mediaItemId":
+			progress.MediaItemID, err = decodeAudiobookshelfString(decoder)
+		case "path":
+			progress.Path, err = decodeAudiobookshelfString(decoder)
+		case "mediaPath":
+			progress.MediaPath, err = decodeAudiobookshelfString(decoder)
+		case "currentTime":
+			progress.CurrentTime, err = decodeAudiobookshelfFloat(decoder)
+		case "duration":
+			progress.Duration, err = decodeAudiobookshelfFloat(decoder)
+		case "isFinished":
+			progress.IsFinished, err = decodeAudiobookshelfBool(decoder)
+		case "lastUpdate":
+			progress.LastUpdate, err = decodeAudiobookshelfTimestamp(decoder)
+			if err == nil && len(progress.LastUpdate) > maxAudiobookshelfTimeBytes {
+				err = fmt.Errorf("%w: lastUpdate bytes > %d", errAudiobookshelfLimit, maxAudiobookshelfTimeBytes)
+			}
+		default:
+			err = skipAudiobookshelfJSONValue(ctx, decoder)
+		}
+		if err != nil {
+			return audiobookshelfProgress{}, err
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return audiobookshelfProgress{}, err
+	}
+	return progress, nil
+}
+
+func decodeAudiobookshelfString(decoder *json.Decoder) (string, error) {
+	token, err := decoder.Token()
+	if err != nil || token == nil {
+		return "", err
+	}
+	value, ok := token.(string)
+	if !ok {
+		return "", errors.New("audiobookshelf field must be a string")
+	}
+	return value, nil
+}
+
+func decodeAudiobookshelfFloat(decoder *json.Decoder) (float64, error) {
+	token, err := decoder.Token()
+	if err != nil || token == nil {
+		return 0, err
+	}
+	value, ok := token.(json.Number)
+	if !ok {
+		return 0, errors.New("audiobookshelf field must be a number")
+	}
+	return value.Float64()
+}
+
+func decodeAudiobookshelfBool(decoder *json.Decoder) (bool, error) {
+	token, err := decoder.Token()
+	if err != nil || token == nil {
+		return false, err
+	}
+	value, ok := token.(bool)
+	if !ok {
+		return false, errors.New("audiobookshelf field must be a boolean")
+	}
+	return value, nil
+}
+
+func decodeAudiobookshelfTimestamp(decoder *json.Decoder) (json.RawMessage, error) {
+	token, err := decoder.Token()
+	if err != nil || token == nil {
+		return nil, err
+	}
+	switch value := token.(type) {
+	case string:
+		encoded, err := json.Marshal(value)
+		return encoded, err
+	case json.Number:
+		return json.RawMessage(value.String()), nil
+	default:
+		return nil, errors.New("audiobookshelf lastUpdate must be a string or number")
+	}
+}
+
 // ParseAudiobookshelfExport parses either the MediaProgress array returned by
 // Audiobookshelf or an export envelope containing mediaProgress. A server
 // backup with more than one progress-bearing user is rejected: one Migration
@@ -716,55 +1063,18 @@ func ParseAudiobookshelfExport(r io.Reader) ([]sdk.ForeignItem, error) {
 	if len(data) > maxAudiobookshelfExportBytes {
 		return nil, errAudiobookshelfExportTooLarge
 	}
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 {
-		return []sdk.ForeignItem{}, nil
+	items := make([]sdk.ForeignItem, 0)
+	pager, err := newAudiobookshelfPageEmitter(
+		context.Background(), "",
+		func(_ context.Context, page []sdk.ForeignItem, _ string) error {
+			items = append(items, page...)
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
-
-	var progress []audiobookshelfProgress
-	paths := map[string]string{}
-	if data[0] == '[' {
-		if err := json.Unmarshal(data, &progress); err != nil {
-			return nil, fmt.Errorf("parse audiobookshelf progress array: %w", err)
-		}
-	} else {
-		var export audiobookshelfExport
-		if err := json.Unmarshal(data, &export); err != nil {
-			return nil, fmt.Errorf("parse audiobookshelf export: %w", err)
-		}
-		progress = export.MediaProgress
-		progressUsers := 0
-		if len(progress) > 0 {
-			progressUsers++
-		}
-		if export.User != nil && len(export.User.MediaProgress) > 0 {
-			progressUsers++
-			progress = export.User.MediaProgress
-		}
-		for _, user := range export.Users {
-			if len(user.MediaProgress) == 0 {
-				continue
-			}
-			progressUsers++
-			progress = user.MediaProgress
-		}
-		if progressUsers > 1 {
-			return nil, errAudiobookshelfMultipleProgressSources
-		}
-		for _, item := range append(export.LibraryItems, export.Items...) {
-			if item.ID != "" && item.Path != "" {
-				paths[item.ID] = item.Path
-			}
-		}
-	}
-
-	items := make([]sdk.ForeignItem, 0, len(progress))
-	for i, row := range progress {
-		item, err := row.foreignItem(paths)
-		if err != nil {
-			return nil, fmt.Errorf("audiobookshelf progress row %d: %w", i+1, err)
-		}
-		items = append(items, item)
+	if err := streamAudiobookshelfReader(context.Background(), bytes.NewReader(data), pager); err != nil {
+		return nil, err
 	}
 	return items, nil
 }
@@ -779,10 +1089,25 @@ func (p audiobookshelfProgress) foreignItem(paths map[string]string) (sdk.Foreig
 		path = p.MediaPath
 	}
 	if path == "" {
-		path = paths[p.LibraryItemID]
+		path = paths[id]
 	}
 	if path == "" && id == "" {
 		return sdk.ForeignItem{}, errors.New("missing path and library item id")
+	}
+	if id != "" {
+		if err := validateAudiobookshelfIdentifier(id); err != nil {
+			return sdk.ForeignItem{}, err
+		}
+	}
+	if path != "" {
+		if err := validateAudiobookshelfPath(path); err != nil {
+			return sdk.ForeignItem{}, err
+		}
+	}
+	if id != "" && path != "" {
+		if err := addAudiobookshelfPath(paths, id, path); err != nil {
+			return sdk.ForeignItem{}, err
+		}
 	}
 
 	item := sdk.ForeignItem{
