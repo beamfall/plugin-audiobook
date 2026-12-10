@@ -287,3 +287,37 @@ func TestBundlePlaysAloneAndResumes(t *testing.T) {
 		t.Fatalf("Bundle().Engagement.ResumeMedia = %v, want true", e.ResumeMedia)
 	}
 }
+
+func TestBundleLibraryTypes(t *testing.T) {
+	b := Bundle()
+	if err := sdk.ValidateBundle(b); err != nil {
+		t.Fatalf("sdk.ValidateBundle: %v", err)
+	}
+	if len(b.LibraryTypes) != 1 {
+		t.Fatalf("len(LibraryTypes) = %d, want 1", len(b.LibraryTypes))
+	}
+	spec, ok := sdk.LibraryTypeByID(b, "audiobooks")
+	if !ok {
+		t.Fatal(`sdk.LibraryTypeByID(Bundle(), "audiobooks") = not found, want declared type`)
+	}
+	if spec.Group != sdk.LibraryGroupLocal {
+		t.Errorf("Group = %q, want %q", spec.Group, sdk.LibraryGroupLocal)
+	}
+	if spec.Icon != "book" {
+		t.Errorf("Icon = %q, want %q", spec.Icon, "book")
+	}
+	if spec.Setup.Kind != sdk.LibrarySetupFolder {
+		t.Errorf("Setup.Kind = %q, want %q", spec.Setup.Kind, sdk.LibrarySetupFolder)
+	}
+	wantFolders := sdk.LibraryFolderRange{Min: 1, Max: 0}
+	if spec.Setup.Folders != wantFolders {
+		t.Errorf("Setup.Folders = %+v, want %+v", spec.Setup.Folders, wantFolders)
+	}
+	if spec.DisplayName["en"] != "Audiobooks" || spec.DisplayName["fr"] != "Livres audio" {
+		t.Errorf("DisplayName = %v, want en/fr Audiobooks/Livres audio", spec.DisplayName)
+	}
+	if spec.Description["en"] != "Books read aloud, with chapters and your place kept." ||
+		spec.Description["fr"] != "Des livres lus à voix haute, avec chapitres et reprise." {
+		t.Errorf("Description = %v, unexpected copy", spec.Description)
+	}
+}

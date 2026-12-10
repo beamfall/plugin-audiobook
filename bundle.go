@@ -36,6 +36,22 @@ func Bundle() sdk.Bundle {
 		// identifier.
 		MediaLabel:   sdk.LocaleString{"en": "Audiobook", "fr": "Livre audio"},
 		MediaClasses: []string{"audio"},
+		LibraryTypes: []sdk.LibraryTypeSpec{
+			{
+				ID:          "audiobooks",
+				DisplayName: sdk.LocaleString{"en": "Audiobooks", "fr": "Livres audio"},
+				Description: sdk.LocaleString{
+					"en": "Books read aloud, with chapters and your place kept.",
+					"fr": "Des livres lus à voix haute, avec chapitres et reprise.",
+				},
+				Icon:  "book",
+				Group: sdk.LibraryGroupLocal,
+				Setup: sdk.LibrarySetupSpec{
+					Kind:    sdk.LibrarySetupFolder,
+					Folders: sdk.LibraryFolderRange{Min: 1},
+				},
+			},
+		},
 		// Audiobooks resume mid-play, like podcast episodes — the one place the
 		// audio no-resume default is wrong (resume eligibility is declarative,
 		// not a class convention). One book is one logical timeline across its
