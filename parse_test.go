@@ -1,6 +1,7 @@
 package audiobook
 
 import (
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -562,6 +563,167 @@ func TestWrapperSubfoldersFlattenedToParentBook(t *testing.T) {
 			}
 			if got.Title != tc.wantTitle || got.PartGroup != tc.wantGroup || got.Index != tc.wantIdx {
 				t.Fatalf("got %+v, want Title=%q PartGroup=%q Index=%d", got, tc.wantTitle, tc.wantGroup, tc.wantIdx)
+			}
+		})
+	}
+}
+
+func TestParseMediaFieldsExtraTags(t *testing.T) {
+	const path = "/lib/Author/Title/book.m4b"
+	p := Parser{}
+
+	tests := []struct {
+		name string
+		path string
+		tags map[string]string
+		want []sdk.ParsedTextField
+	}{
+		{
+			name: "empty tags emit none",
+			tags: map[string]string{},
+			want: nil,
+		},
+		{
+			name: "nil tags emit none",
+			tags: nil,
+			want: nil,
+		},
+		{
+			name: "blank tags emit none",
+			tags: map[string]string{
+				"asin":     "   ",
+				"subtitle": "\t",
+				"language": " ",
+				"abridged": "  ",
+			},
+			want: nil,
+		},
+		{
+			name: "folder ASIN and unabridged marker are not inferred",
+			path: "/lib/Author/Title [B01N2ZZ0YN] (Unabridged)/book.m4b",
+			tags: nil,
+			want: nil,
+		},
+		{
+			name: "plain asin",
+			tags: map[string]string{"asin": "B08N5WRWNW"},
+			want: []sdk.ParsedTextField{{Name: "asin", Text: "B08N5WRWNW"}},
+		},
+		{
+			name: "audible_asin",
+			tags: map[string]string{"audible_asin": "B002V5D1CG"},
+			want: []sdk.ParsedTextField{{Name: "asin", Text: "B002V5D1CG"}},
+		},
+		{
+			name: "MP4 mixed-case iTunes ASIN",
+			tags: map[string]string{"----:com.apple.iTunes:ASIN": "B07Q6QZ94P"},
+			want: []sdk.ParsedTextField{{Name: "asin", Text: "B07Q6QZ94P"}},
+		},
+		{
+			name: "plain subtitle",
+			tags: map[string]string{"subtitle": "A Novel"},
+			want: []sdk.ParsedTextField{{Name: "subtitle", Text: "A Novel"}},
+		},
+		{
+			name: "ID3 TIT3 subtitle",
+			tags: map[string]string{"TIT3": "Book One of the Series"},
+			want: []sdk.ParsedTextField{{Name: "subtitle", Text: "Book One of the Series"}},
+		},
+		{
+			name: "MP4 iTunes subtitle",
+			tags: map[string]string{"----:com.apple.iTunes:subtitle": "An Illustrated Edition"},
+			want: []sdk.ParsedTextField{{Name: "subtitle", Text: "An Illustrated Edition"}},
+		},
+		{
+			name: "plain language",
+			tags: map[string]string{"language": "eng"},
+			want: []sdk.ParsedTextField{{Name: "language", Text: "eng"}},
+		},
+		{
+			name: "ID3 TLAN language",
+			tags: map[string]string{"TLAN": "fra"},
+			want: []sdk.ParsedTextField{{Name: "language", Text: "fra"}},
+		},
+		{
+			name: "MP4 iTunes language",
+			tags: map[string]string{"----:com.apple.iTunes:language": "deu"},
+			want: []sdk.ParsedTextField{{Name: "language", Text: "deu"}},
+		},
+		{
+			name: "abridged true from 1",
+			tags: map[string]string{"abridged": "1"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "true"}},
+		},
+		{
+			name: "abridged true from TRUE",
+			tags: map[string]string{"abridged": "TRUE"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "true"}},
+		},
+		{
+			name: "abridged true from Yes",
+			tags: map[string]string{"abridged": "Yes"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "true"}},
+		},
+		{
+			name: "abridged true from Abridged",
+			tags: map[string]string{"abridged": "Abridged"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "true"}},
+		},
+		{
+			name: "abridged false from 0",
+			tags: map[string]string{"abridged": "0"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "false"}},
+		},
+		{
+			name: "abridged false from False",
+			tags: map[string]string{"abridged": "False"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "false"}},
+		},
+		{
+			name: "abridged false from NO",
+			tags: map[string]string{"abridged": "NO"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "false"}},
+		},
+		{
+			name: "abridged false from Unabridged via MP4 tag",
+			tags: map[string]string{"----:com.apple.iTunes:abridged": "Unabridged"},
+			want: []sdk.ParsedTextField{{Name: "abridged", Text: "false"}},
+		},
+		{
+			name: "abridged garbage emits nothing",
+			tags: map[string]string{"abridged": "maybe"},
+			want: nil,
+		},
+		{
+			name: "all fields emitted in canonical order",
+			tags: map[string]string{
+				"narrator": "Steven Pacey",
+				"isbn":     "9780575079793",
+				"asin":     "B002V5D1CG",
+				"subtitle": "The First Law, Book 1",
+				"language": "eng",
+				"abridged": "unabridged",
+			},
+			want: []sdk.ParsedTextField{
+				{Name: "narrator", Text: "Steven Pacey"},
+				{Name: "isbn", Text: "9780575079793"},
+				{Name: "asin", Text: "B002V5D1CG"},
+				{Name: "subtitle", Text: "The First Law, Book 1"},
+				{Name: "language", Text: "eng"},
+				{Name: "abridged", Text: "false"},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			inPath := tc.path
+			if inPath == "" {
+				inPath = path
+			}
+			got := p.ParseMediaFields(inPath, sdk.ParseProbe{Tags: tc.tags})
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ParseMediaFields(%q, %v) = %+v, want %+v", inPath, tc.tags, got, tc.want)
 			}
 		})
 	}
