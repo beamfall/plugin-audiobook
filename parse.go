@@ -229,6 +229,19 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 	// disc subfolder); its parent is the "Series ##" segment.
 	_, parsed.Sequence = seriesFromFolder(path)
 
+	// 4. Book-folder grammar (CORE-3483): a series position, year and
+	// identifiers in the folder name fill what neither tags nor the series
+	// folder supplied.
+	folder := folderEvidence(path, tags)
+	if parsed.Sequence == "" {
+		parsed.Sequence = folder.Sequence
+	}
+	parsed.Year = tagYear(tags)
+	if parsed.Year == 0 {
+		parsed.Year = folder.Year
+	}
+	parsed.Hints = folderHints(folder, tags)
+
 	if parsed.Title == "" {
 		return sdk.ParsedMedia{}, false
 	}
@@ -573,12 +586,45 @@ func (p *Parser) PartMarkerTitle(path string, probe sdk.ParseProbe) string {
 // ParseMediaFields derives flat Media fields from embedded tags. Tags are the
 // narrator source because the official/open scrapers do not carry narrator
 // reliably.
-func (p *Parser) ParseMediaFields(_ string, probe sdk.ParseProbe) []sdk.ParsedTextField {
-	narrator := firstNonEmpty(tagValue(probe.Tags, "narrator", "composer"))
-	if narrator == "" {
-		return nil
+// The book folder's "{Narrator}" and "[ISBN]" fill a field no tag supplies.
+func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.ParsedTextField {
+	folder := folderEvidence(path, probe.Tags)
+	var fields []sdk.ParsedTextField
+	if narrator := firstNonEmpty(tagValue(probe.Tags, "narrator", "composer"), strings.Join(folder.Narrators, ", ")); narrator != "" {
+		fields = append(fields, sdk.ParsedTextField{Name: "narrator", Text: narrator})
 	}
-	return []sdk.ParsedTextField{{Name: "narrator", Text: narrator}}
+	if isbn := firstNonEmpty(tagValue(probe.Tags, "isbn"), folder.ISBN); isbn != "" {
+		fields = append(fields, sdk.ParsedTextField{Name: "isbn", Text: isbn})
+	}
+	return fields
+}
+
+// tagYear reads a leading four-digit year from the date tags, 0 when none.
+func tagYear(tags map[string]string) int {
+	raw := tagValue(tags, "date", "year", "originaldate", "releasedate")
+	if len(raw) >= 4 && reFolderYear.MatchString(raw[:4]) {
+		return atoi(raw[:4])
+	}
+	return 0
+}
+
+// folderHints carries the folder's ASIN and ISBN as identification search
+// hints, each only when no embedded tag names one: core lets a parser hint
+// win over a tag, so the folder must defer here.
+func folderHints(folder folderName, tags map[string]string) map[string]string {
+	var hints map[string]string
+	add := func(key, value string, tagKeys ...string) {
+		if value == "" || tagValue(tags, tagKeys...) != "" {
+			return
+		}
+		if hints == nil {
+			hints = map[string]string{}
+		}
+		hints[key] = value
+	}
+	add("asin", folder.ASIN, "asin", "audible_asin")
+	add("isbn", folder.ISBN, "isbn")
+	return hints
 }
 
 var wrapperFolders = map[string]bool{
@@ -859,15 +905,10 @@ func matchesAuthorCandidate(prefix, candidate string) bool {
 	return false
 }
 
+// cleanBookFolderTitle is a book folder's display title under the folder
+// grammar (parseFolderName), with any remaining noise suffix removed.
 func cleanBookFolderTitle(raw, author, parent string) string {
-	s := cleanName(raw)
-	if s == "" {
-		return ""
-	}
-	s = stripNoiseSuffixes(s)
-	s = stripAuthorPrefix(s, author, parent)
-	s = stripNoiseSuffixes(s)
-	return strings.TrimSpace(s)
+	return stripNoiseSuffixes(parseFolderName(raw, author, parent).Title)
 }
 
 func cleanAlbumTitle(raw, author, parent string) string {

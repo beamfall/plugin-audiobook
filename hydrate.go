@@ -132,7 +132,9 @@ var roleKeywords = map[string]string{
 // Genre links on the Media. Tags win; the "Author/Series ##/Title/" folder
 // supplies the series and sequence only when no tag does. The author folder is
 // never used: without the library root, "Library/Title/" and "Author/Title/"
-// look the same.
+// look the same. The book folder's own name is read with the folder grammar
+// (parseFolderName): its author, "{Narrator}", bracketed series and position
+// fill credits and series last, below every tag (CORE-3483).
 //
 //   - author: album_artist, else artist, else author
 //   - narrator: narrator, else composer
@@ -147,9 +149,16 @@ var roleKeywords = map[string]string{
 // first appearance, authors first, and carry that position as SortOrder.
 func MapHydration(tags map[string]string, path string) Hydration {
 	lookup := lowerKeys(tags)
+	folder := folderEvidence(path, lookup)
+	if firstTag(lookup, "album_artist", "artist", "author") == "" && len(folder.Authors) > 0 {
+		lookup["author"] = strings.Join(folder.Authors, "; ")
+	}
+	if firstTag(lookup, "narrator", "composer") == "" && len(folder.Narrators) > 0 {
+		lookup["narrator"] = strings.Join(folder.Narrators, "; ")
+	}
 	var relations []HydrationRelation
 	relations = append(relations, credits(lookup)...)
-	if series, ok := seriesRelation(lookup, path); ok {
+	if series, ok := seriesRelation(lookup, path, folder); ok {
 		relations = append(relations, series)
 	}
 	for _, genre := range splitGenres(firstTag(lookup, "genre")) {
@@ -422,10 +431,11 @@ func sortRoles(roles []string) {
 	})
 }
 
-func seriesRelation(tags map[string]string, path string) (HydrationRelation, bool) {
-	folderName, folderSequence := seriesFromFolder(path)
+func seriesRelation(tags map[string]string, path string, folder folderName) (HydrationRelation, bool) {
+	seriesFolder, folderSequence := seriesFromFolder(path)
+	folderSequence = firstNonEmpty(folderSequence, folder.Sequence)
 	var name string
-	for _, candidate := range []string{tags["series"], tags["mvnm"], tags["grouping"], folderName} {
+	for _, candidate := range []string{tags["series"], tags["mvnm"], tags["grouping"], seriesFolder, folder.Series} {
 		name = strings.Join(strings.Fields(html.UnescapeString(candidate)), " ")
 		if name != "" {
 			break
