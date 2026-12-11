@@ -84,6 +84,10 @@ func Bundle() sdk.Bundle {
 			// desc.txt and reader.txt parse here (sidecar.go, CORE-3020).
 			{Name: SidecarSignatureField, Type: "text",
 				Label: sdk.LocaleString{"en": "Sidecar Signature", "fr": "Signature des fichiers annexes"}},
+			// Core's hydration seam records the key a book was last hydrated
+			// from here, so a re-tagged book re-hydrates (rehydrate.go, CORE-3021).
+			{Name: HydratedFingerprintField, Type: "text",
+				Label: sdk.LocaleString{"en": "Hydration Fingerprint", "fr": "Empreinte d'enrichissement"}},
 		},
 		EntityKinds: []sdk.EntityKind{
 			{

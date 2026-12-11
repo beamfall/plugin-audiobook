@@ -12,8 +12,8 @@ import (
 )
 
 // HydratedField is the declared flag Media field Core's hydration seam sets
-// once it has written MapHydration's relations for a Media, so hydration runs
-// once per Media; re-tagging a file does not re-hydrate it.
+// once it has written MapHydration's relations for a Media. A re-tagged file
+// re-hydrates through HydratedFingerprintField (rehydrate.go).
 const HydratedField = "audiobook-hydrated"
 
 // Vocabulary declared in bundle.go. MapHydration emits only these names, so a
