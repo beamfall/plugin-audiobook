@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	sdk "github.com/beamfall/plugin-sdk"
+	"github.com/beamfall/plugin-sdk/sdktest"
 )
 
 func TestOpenLibraryAuthorLookupsStayBounded(t *testing.T) {
@@ -394,5 +395,48 @@ func TestBundleGoogleBooksCredentialIsSecretSetupField(t *testing.T) {
 	}
 	if err := sdk.ValidateLibrarySetupInput(spec.Setup, withoutKey); err != nil {
 		t.Fatalf("valid input without key refused: %v", err)
+	}
+}
+
+func TestBundleMediaFieldsAndGoogleBooksMetadataMappings(t *testing.T) {
+	b := Bundle()
+	if err := sdk.ValidateBundle(b); err != nil {
+		t.Fatalf("sdk.ValidateBundle: %v", err)
+	}
+	sdktest.RunBundleConformance(t, b)
+
+	wantFields := []sdk.FieldSpec{
+		{Name: "asin", Type: "text", Label: sdk.LocaleString{"en": "ASIN", "fr": "ASIN"}},
+		{Name: "subtitle", Type: "text", Label: sdk.LocaleString{"en": "Subtitle", "fr": "Sous-titre"}},
+		{Name: "language", Type: "text", Filterable: true, Label: sdk.LocaleString{"en": "Language", "fr": "Langue"}},
+		{Name: "abridged", Type: "flag", Label: sdk.LocaleString{"en": "Abridged", "fr": "Abrégé"}},
+	}
+	byName := make(map[string]sdk.FieldSpec, len(b.MediaFields))
+	for _, f := range b.MediaFields {
+		byName[f.Name] = f
+	}
+	for _, want := range wantFields {
+		got, ok := byName[want.Name]
+		if !ok {
+			t.Errorf("MediaFields missing %q", want.Name)
+			continue
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("MediaFields[%q] = %+v, want %+v", want.Name, got, want)
+		}
+	}
+
+	idx := slices.IndexFunc(b.Scrapers, func(s sdk.ScraperSpec) bool { return s.ID == "google-books" })
+	if idx < 0 {
+		t.Fatal("google-books scraper missing")
+	}
+	fieldMap := b.Scrapers[idx].FieldMap
+	for k, wantPath := range map[string]string{
+		"media.subtitle": "volumeInfo.subtitle",
+		"media.language": "volumeInfo.language",
+	} {
+		if gotPath := fieldMap[k]; gotPath != wantPath {
+			t.Errorf("google-books FieldMap[%q] = %q, want %q", k, gotPath, wantPath)
+		}
 	}
 }

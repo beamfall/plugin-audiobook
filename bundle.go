@@ -88,6 +88,14 @@ func Bundle() sdk.Bundle {
 				Label: sdk.LocaleString{"en": "Publisher", "fr": "Éditeur"}},
 			{Name: "isbn", Type: "text",
 				Label: sdk.LocaleString{"en": "ISBN", "fr": "ISBN"}},
+			{Name: "asin", Type: "text",
+				Label: sdk.LocaleString{"en": "ASIN", "fr": "ASIN"}},
+			{Name: "subtitle", Type: "text",
+				Label: sdk.LocaleString{"en": "Subtitle", "fr": "Sous-titre"}},
+			{Name: "language", Type: "text", Filterable: true,
+				Label: sdk.LocaleString{"en": "Language", "fr": "Langue"}},
+			{Name: "abridged", Type: "flag",
+				Label: sdk.LocaleString{"en": "Abridged", "fr": "Abrégé"}},
 			{Name: "release-date", Type: "date", Sortable: true,
 				Label: sdk.LocaleString{"en": "Release Date", "fr": "Date de sortie"}},
 			// Set by Core's hydration seam once a book's tag-derived credits,
@@ -248,8 +256,9 @@ func Bundle() sdk.Bundle {
 		// keyless public endpoints; Google Books takes an operator-supplied API
 		// key. They are book-centric and carry no narrator/duration (an accepted
 		// trade-off: tags are the dependable narrator source) — so none maps the narrator
-		// Media field; identification enriches title/summary/author/genre and the
-		// scan-side tag reader fills narrator.
+		// Media field; identification enriches title/summary/author/genre (and
+		// Google Books also supplies subtitle and language), while the scan-side
+		// tag reader fills narrator.
 		Scrapers: []sdk.ScraperSpec{
 			{
 				// iTunes Search API, audiobook endpoint (media=audiobook).
@@ -295,8 +304,8 @@ func Bundle() sdk.Bundle {
 				// Google Books: operator API key, named by
 				// AuthRef (Console config field), never embedded; travels as the
 				// classic ?key= query parameter. GET /volumes?q={query} →
-				// {"items": [{id, volumeInfo: {title, description, publishedDate,
-				// authors:[…], categories:[…], imageLinks:{thumbnail}}}, …]}. The
+				// {"items": [{id, volumeInfo: {title, subtitle, description, publishedDate,
+				// language, authors:[…], categories:[…], imageLinks:{thumbnail}}}, …]}. The
 				// chosen item's id feeds GET /volumes/{id} (same volumeInfo
 				// shape), so one FieldMap serves both legs.
 				ID:              "google-books",
@@ -311,8 +320,10 @@ func Bundle() sdk.Bundle {
 				CandidateIDPath: "id",
 				LookupTemplate:  "/volumes/{id}",
 				FieldMap: map[string]string{
-					"title":   "volumeInfo.title",
-					"summary": "volumeInfo.description",
+					"title":          "volumeInfo.title",
+					"summary":        "volumeInfo.description",
+					"media.subtitle": "volumeInfo.subtitle",
+					"media.language": "volumeInfo.language",
 					// publishedDate is "YYYY" or "YYYY-MM-DD" → year transform.
 					"year": "volumeInfo.publishedDate",
 				},
