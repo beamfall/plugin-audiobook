@@ -49,6 +49,20 @@ func Bundle() sdk.Bundle {
 				Setup: sdk.LibrarySetupSpec{
 					Kind:    sdk.LibrarySetupFolder,
 					Folders: sdk.LibraryFolderRange{Min: 1},
+					Fields: []sdk.LibrarySetupField{
+						{
+							Name:       "google-books-api-key",
+							Type:       sdk.SetupFieldSecret,
+							Label:      sdk.LocaleString{"en": "Google Books API key", "fr": "Clé d'API Google Books"},
+							Advanced:   true,
+							Secret:     true,
+							Credential: googleBooksCredential(),
+							Description: sdk.LocaleString{
+								"en": "Optional. Your own key adds Google Books to book lookups. Stored write-only.",
+								"fr": "Facultatif. Votre propre clé ajoute Google Books aux recherches de livres. Stockée en écriture seule.",
+							},
+						},
+					},
 				},
 			},
 		},
@@ -290,6 +304,7 @@ func Bundle() sdk.Bundle {
 				Kind:            "http-json",
 				Endpoint:        "https://www.googleapis.com/books/v1",
 				AuthRef:         "google-books-api-key",
+				OptionalAuth:    true,
 				AuthStyle:       "query:key",
 				SearchTemplate:  "/volumes?q={query}",
 				CandidatesPath:  "items",
@@ -380,4 +395,17 @@ func Bundle() sdk.Bundle {
 
 func boolPtr(value bool) *bool {
 	return &value
+}
+
+// googleBooksCredential declares the Google Books API key as an optional,
+// server-scoped setup credential: each operator supplies their own key, and
+// skipping it leaves book lookups on Open Library and iTunes alone (CORE-4282).
+func googleBooksCredential() *sdk.SetupCredential {
+	return &sdk.SetupCredential{
+		Ref:         "google-books-api-key",
+		Scope:       sdk.CredentialScopeServer,
+		SignupURL:   "https://console.cloud.google.com/apis/credentials",
+		SignupLabel: sdk.LocaleString{"en": "Get a Google Books API key", "fr": "Obtenir une clé d'API Google Books"},
+		Degraded:    sdk.LocaleString{"en": "Book lookups use Open Library and iTunes only", "fr": "Les recherches de livres n'utilisent qu'Open Library et iTunes"},
+	}
 }
