@@ -587,7 +587,9 @@ func (p *Parser) PartMarkerTitle(path string, probe sdk.ParseProbe) string {
 // narrator source because the official/open scrapers do not carry narrator
 // reliably.
 // The book folder's "{Narrator}" and "[ISBN]" fill a field no tag supplies.
-// Explicit tags also populate asin, subtitle, language, and normalized abridged without folder inference.
+// Explicit tags also populate asin, subtitle, language without folder inference.
+// abridged is a flag field and is deliberately not emitted: flag-typed parser
+// fields need core support first (core stores parsed values as text).
 func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.ParsedTextField {
 	folder := folderEvidence(path, probe.Tags)
 	var fields []sdk.ParsedTextField
@@ -606,21 +608,7 @@ func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.Parse
 	if language := tagValue(probe.Tags, "language", "tlan", "----:com.apple.itunes:language"); language != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "language", Text: language})
 	}
-	if abridged := normalizeAbridgedTag(tagValue(probe.Tags, "abridged", "----:com.apple.itunes:abridged")); abridged != "" {
-		fields = append(fields, sdk.ParsedTextField{Name: "abridged", Text: abridged})
-	}
 	return fields
-}
-
-func normalizeAbridgedTag(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "1", "true", "yes", "abridged":
-		return "true"
-	case "0", "false", "no", "unabridged":
-		return "false"
-	default:
-		return ""
-	}
 }
 
 // tagYear reads a leading four-digit year from the date tags, 0 when none.
