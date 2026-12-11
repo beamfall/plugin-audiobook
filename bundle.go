@@ -80,6 +80,10 @@ func Bundle() sdk.Bundle {
 			// series and genres are written (hydrate.go).
 			{Name: HydratedField, Type: "flag",
 				Label: sdk.LocaleString{"en": "Hydrated From Tags", "fr": "Enrichi depuis les tags"}},
+			// Core's sidecar seam records each applied metadata.json, OPF,
+			// desc.txt and reader.txt parse here (sidecar.go, CORE-3020).
+			{Name: SidecarSignatureField, Type: "text",
+				Label: sdk.LocaleString{"en": "Sidecar Signature", "fr": "Signature des fichiers annexes"}},
 		},
 		EntityKinds: []sdk.EntityKind{
 			{

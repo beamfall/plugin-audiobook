@@ -1,0 +1,486 @@
+package audiobook
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// SidecarSignatureField is the declared text Media field Core's sidecar seam
+// records each applied sidecar parse in, so a rescan re-reads a book whose
+// sidecars appeared, changed or went away (CORE-3020).
+const SidecarSignatureField = "sidecar-signature"
+
+// Audiobookshelf's sidecar files, read from the book folder. Any ".opf" file
+// counts as the OPF; metadata.opf wins when there are several.
+const (
+	sidecarMetadataJSON = "metadata.json"
+	sidecarMetadataOPF  = "metadata.opf"
+	sidecarDescription  = "desc.txt"
+	sidecarReader       = "reader.txt"
+)
+
+// maxSidecarBytes bounds one sidecar file; a larger one is unreadable.
+const maxSidecarBytes = 1 << 20
+
+var errSidecarTooLarge = errors.New("audiobook sidecar too large")
+
+// SidecarField is one text Media field a sidecar sets.
+type SidecarField struct {
+	Name string
+	Text string
+}
+
+// SidecarRelationKind names a relation the sidecar format owns.
+type SidecarRelationKind struct {
+	FromKind string
+	Name     string
+}
+
+// SidecarHydration is one parse of a book's Audiobookshelf sidecars. The zero
+// value (empty Signature) means the book has none. Unreadable reports
+// sidecars that exist but could not be read or parsed.
+type SidecarHydration struct {
+	Unreadable  bool
+	Signature   string
+	Title       string
+	Summary     string
+	Year        int
+	MediaFields []SidecarField
+	Relations   []HydrationRelation
+}
+
+// SidecarOwnedRelations lists every relation a sidecar plan can carry, so
+// Core replaces what an earlier parse wrote under each of them.
+func SidecarOwnedRelations() []SidecarRelationKind {
+	return []SidecarRelationKind{
+		{FromKind: KindPerson, Name: RelationCreditedOn},
+		{FromKind: KindSeries, Name: RelationContainsBook},
+		{FromKind: KindGenre, Name: RelationGenreOf},
+	}
+}
+
+// sidecarSeries is one series membership a sidecar names.
+type sidecarSeries struct {
+	name     string
+	sequence string
+}
+
+// sidecarValues are the values one sidecar source supplies.
+type sidecarValues struct {
+	title, summary, publisher, isbn string
+	year                            int
+	authors, narrators, genres      []string
+	series                          []sidecarSeries
+}
+
+// LocalSidecar reads the Audiobookshelf sidecars in mediaPath's book folder
+// (a disc or wrapper subfolder resolves to its book folder). Each value comes
+// from the first source that has it, in Audiobookshelf's order:
+// metadata.json, then the OPF, then desc.txt (description) and reader.txt
+// (narrator). Core applies the result at the locked local tier, so these
+// values beat embedded tags.
+func LocalSidecar(mediaPath string) SidecarHydration {
+	files, err := sidecarFiles(mediaPath)
+	if err != nil {
+		return SidecarHydration{Unreadable: true}
+	}
+	if len(files) == 0 {
+		return SidecarHydration{}
+	}
+	signature, err := filesSignature(files)
+	if err != nil {
+		return SidecarHydration{Unreadable: true}
+	}
+	var sources []sidecarValues
+	for _, kind := range []string{sidecarMetadataJSON, sidecarMetadataOPF} {
+		path, ok := files[kind]
+		if !ok {
+			continue
+		}
+		data, err := readSidecar(path)
+		if err != nil {
+			return SidecarHydration{Unreadable: true}
+		}
+		parse := parseMetadataJSON
+		if kind == sidecarMetadataOPF {
+			parse = parseOPF
+		}
+		values, err := parse(data)
+		if err != nil {
+			return SidecarHydration{Unreadable: true}
+		}
+		sources = append(sources, values)
+	}
+	description, err := readSidecarText(files[sidecarDescription])
+	if err != nil {
+		return SidecarHydration{Unreadable: true}
+	}
+	reader, err := readSidecarText(files[sidecarReader])
+	if err != nil {
+		return SidecarHydration{Unreadable: true}
+	}
+	text := sidecarValues{summary: description}
+	if reader != "" {
+		text.narrators = []string{reader}
+	}
+	sources = append(sources, text)
+	out := mergeSidecarValues(sources)
+	out.Signature = signature
+	return out
+}
+
+// SidecarSignature identifies the sidecars LocalSidecar reads for mediaPath by
+// path, size and modification time, without reading them: "" when there are
+// none, an error when the lookup failed.
+func SidecarSignature(mediaPath string) (string, error) {
+	files, err := sidecarFiles(mediaPath)
+	if err != nil || len(files) == 0 {
+		return "", err
+	}
+	return filesSignature(files)
+}
+
+// sidecarFiles finds the sidecar files in mediaPath's book folder, keyed by
+// kind. A missing folder has none; any other listing failure is an error.
+func sidecarFiles(mediaPath string) (map[string]string, error) {
+	dir, _ := bookDir(filepath.Dir(mediaPath))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]string{}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		name := strings.ToLower(entry.Name())
+		path := filepath.Join(dir, entry.Name())
+		switch {
+		case name == sidecarMetadataJSON || name == sidecarDescription || name == sidecarReader:
+			files[name] = path
+		case filepath.Ext(name) == ".opf":
+			// ReadDir lists by name: the first OPF holds unless metadata.opf follows.
+			if _, ok := files[sidecarMetadataOPF]; !ok || name == sidecarMetadataOPF {
+				files[sidecarMetadataOPF] = path
+			}
+		}
+	}
+	return files, nil
+}
+
+func filesSignature(files map[string]string) (string, error) {
+	kinds := make([]string, 0, len(files))
+	for kind := range files {
+		kinds = append(kinds, kind)
+	}
+	slices.Sort(kinds)
+	parts := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		path := files[kind]
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", fmt.Errorf("audiobook sidecar %q: %w", path, err)
+		}
+		if absolute, err := filepath.Abs(path); err == nil {
+			path = absolute
+		}
+		parts = append(parts, path+":"+strconv.FormatInt(info.Size(), 10)+":"+strconv.FormatInt(info.ModTime().UnixNano(), 10))
+	}
+	return strings.Join(parts, "|"), nil
+}
+
+// readSidecarText is a plain-text sidecar's trimmed text, "" when path is.
+func readSidecarText(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	data, err := readSidecar(path)
+	return strings.TrimSpace(string(data)), err
+}
+
+func readSidecar(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSidecarBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSidecarBytes {
+		return nil, errSidecarTooLarge
+	}
+	return data, nil
+}
+
+// mergeSidecarValues takes each value from the first source that has it and
+// maps the people, series and genres through the tag mapper's rules.
+func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
+	var merged sidecarValues
+	for _, source := range sources {
+		merged.title = firstNonEmpty(merged.title, source.title)
+		merged.summary = firstNonEmpty(merged.summary, source.summary)
+		merged.publisher = firstNonEmpty(merged.publisher, source.publisher)
+		merged.isbn = firstNonEmpty(merged.isbn, source.isbn)
+		if merged.year == 0 {
+			merged.year = source.year
+		}
+		if len(merged.authors) == 0 {
+			merged.authors = source.authors
+		}
+		if len(merged.narrators) == 0 {
+			merged.narrators = source.narrators
+		}
+		if len(merged.genres) == 0 {
+			merged.genres = source.genres
+		}
+		if len(merged.series) == 0 {
+			merged.series = source.series
+		}
+	}
+	out := SidecarHydration{Title: merged.title, Summary: merged.summary, Year: merged.year}
+	narrators := strings.Join(merged.narrators, "; ")
+	var names []string
+	for _, entry := range parsePeople(narrators, RoleNarrator) {
+		names = append(names, entry.name)
+	}
+	for _, field := range []SidecarField{
+		{Name: "narrator", Text: strings.Join(names, ", ")},
+		{Name: "publisher", Text: merged.publisher},
+		{Name: "isbn", Text: merged.isbn},
+	} {
+		if field.Text != "" {
+			out.MediaFields = append(out.MediaFields, field)
+		}
+	}
+	out.Relations = credits(map[string]string{"author": strings.Join(merged.authors, "; "), "narrator": narrators})
+	for _, series := range merged.series {
+		if relation, ok := seriesRelation(map[string]string{"series": series.name, "series-part": series.sequence}, "", folderName{}); ok {
+			out.Relations = append(out.Relations, relation)
+		}
+	}
+	for _, genre := range splitGenres(strings.Join(merged.genres, "; ")) {
+		out.Relations = append(out.Relations, HydrationRelation{
+			From: HydrationEntity{Kind: KindGenre, Title: genre},
+			Name: RelationGenreOf,
+		})
+	}
+	return out
+}
+
+var (
+	reSidecarYear      = regexp.MustCompile(`^\s*(\d{4})`)
+	reSidecarSeries    = regexp.MustCompile(`^(.*?)\s*#\s*([^#]*)$`)
+	reSidecarHTMLTag   = regexp.MustCompile(`<[^>]*>`)
+	reSidecarISBNValue = regexp.MustCompile(`(?i)^(?:urn:)?isbn:?\s*`)
+)
+
+// absMetadata is the subset of Audiobookshelf's metadata.json that maps onto
+// a book. List fields accept a string, a string list or a list of objects
+// with a name (and, for series, a sequence).
+type absMetadata struct {
+	Title         string          `json:"title"`
+	Authors       json.RawMessage `json:"authors"`
+	Narrators     json.RawMessage `json:"narrators"`
+	Series        json.RawMessage `json:"series"`
+	Genres        json.RawMessage `json:"genres"`
+	PublishedYear json.RawMessage `json:"publishedYear"`
+	Publisher     string          `json:"publisher"`
+	Description   string          `json:"description"`
+	ISBN          string          `json:"isbn"`
+}
+
+func parseMetadataJSON(data []byte) (sidecarValues, error) {
+	var doc absMetadata
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return sidecarValues{}, err
+	}
+	values := sidecarValues{
+		title:     strings.TrimSpace(doc.Title),
+		summary:   cleanSidecarHTML(doc.Description),
+		publisher: strings.TrimSpace(doc.Publisher),
+		isbn:      strings.TrimSpace(doc.ISBN),
+		year:      sidecarYear(jsonScalar(doc.PublishedYear)),
+		authors:   names(jsonEntries(doc.Authors)),
+		narrators: names(jsonEntries(doc.Narrators)),
+		genres:    names(jsonEntries(doc.Genres)),
+	}
+	for _, entry := range jsonEntries(doc.Series) {
+		if entry.sequence == "" {
+			if m := reSidecarSeries.FindStringSubmatch(entry.name); m != nil {
+				entry = sidecarSeries{name: m[1], sequence: strings.TrimSpace(m[2])}
+			}
+		}
+		if entry.name = strings.TrimSpace(entry.name); entry.name != "" {
+			values.series = append(values.series, entry)
+		}
+	}
+	return values, nil
+}
+
+func names(entries []sidecarSeries) []string {
+	var out []string
+	for _, entry := range entries {
+		if name := strings.TrimSpace(entry.name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// jsonEntries decodes a string, a list of strings or a list of
+// {name, sequence} objects; anything else yields nothing.
+func jsonEntries(raw json.RawMessage) []sidecarSeries {
+	if len(raw) == 0 {
+		return nil
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		items = []json.RawMessage{raw}
+	}
+	var out []sidecarSeries
+	for _, item := range items {
+		var text string
+		if json.Unmarshal(item, &text) == nil {
+			out = append(out, sidecarSeries{name: text})
+			continue
+		}
+		var object struct {
+			Name     string          `json:"name"`
+			Sequence json.RawMessage `json:"sequence"`
+		}
+		if json.Unmarshal(item, &object) == nil {
+			out = append(out, sidecarSeries{name: object.Name, sequence: jsonScalar(object.Sequence)})
+		}
+	}
+	return out
+}
+
+// jsonScalar is a JSON string's text or a number's literal, else "".
+func jsonScalar(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var number json.Number
+	if json.Unmarshal(raw, &number) == nil {
+		return number.String()
+	}
+	return ""
+}
+
+func sidecarYear(raw string) int {
+	if m := reSidecarYear.FindStringSubmatch(raw); m != nil {
+		return atoi(m[1])
+	}
+	return 0
+}
+
+// cleanSidecarHTML drops markup from a description and decodes entities.
+func cleanSidecarHTML(raw string) string {
+	return strings.TrimSpace(html.UnescapeString(reSidecarHTMLTag.ReplaceAllString(raw, "")))
+}
+
+// parseOPF reads an OPF package's Dublin Core metadata the way
+// Audiobookshelf does: creators with role "aut" (or none) are authors, "nrt"
+// narrators; calibre:series and calibre:series_index name the series.
+func parseOPF(data []byte) (sidecarValues, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	decoder.Strict = false
+	decoder.AutoClose = xml.HTMLAutoClose
+	decoder.Entity = xml.HTMLEntity
+	var values sidecarValues
+	var series sidecarSeries
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return sidecarValues{}, err
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if start.Name.Local == "meta" {
+			switch strings.ToLower(xmlAttr(start, "name")) {
+			case "calibre:series":
+				series.name = strings.TrimSpace(xmlAttr(start, "content"))
+			case "calibre:series_index":
+				series.sequence = strings.TrimSpace(xmlAttr(start, "content"))
+			}
+			continue
+		}
+		if !slices.Contains([]string{"title", "creator", "description", "publisher", "date", "identifier", "subject"}, start.Name.Local) {
+			continue
+		}
+		var element struct {
+			Text string `xml:",chardata"`
+		}
+		if err := decoder.DecodeElement(&element, &start); err != nil {
+			return sidecarValues{}, err
+		}
+		text := strings.TrimSpace(element.Text)
+		if text == "" {
+			continue
+		}
+		switch start.Name.Local {
+		case "title":
+			values.title = firstNonEmpty(values.title, text)
+		case "creator":
+			switch strings.ToLower(xmlAttr(start, "role")) {
+			case "", "aut":
+				values.authors = append(values.authors, text)
+			case "nrt":
+				values.narrators = append(values.narrators, text)
+			}
+		case "description":
+			values.summary = firstNonEmpty(values.summary, cleanSidecarHTML(text))
+		case "publisher":
+			values.publisher = firstNonEmpty(values.publisher, text)
+		case "date":
+			if values.year == 0 {
+				values.year = sidecarYear(text)
+			}
+		case "identifier":
+			scheme := strings.ToLower(xmlAttr(start, "scheme"))
+			if scheme == "isbn" || strings.HasPrefix(strings.ToLower(text), "urn:isbn:") {
+				values.isbn = firstNonEmpty(values.isbn, reSidecarISBNValue.ReplaceAllString(text, ""))
+			}
+		case "subject":
+			values.genres = append(values.genres, text)
+		}
+	}
+	if series.name != "" {
+		values.series = []sidecarSeries{series}
+	}
+	return values, nil
+}
+
+// xmlAttr returns the value of the attribute with the given local name in
+// any namespace.
+func xmlAttr(start xml.StartElement, local string) string {
+	for _, attr := range start.Attr {
+		if attr.Name.Local == local {
+			return attr.Value
+		}
+	}
+	return ""
+}
