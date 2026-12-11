@@ -321,3 +321,78 @@ func TestBundleLibraryTypes(t *testing.T) {
 		t.Errorf("Description = %v, unexpected copy", spec.Description)
 	}
 }
+
+// The Google Books API key is an optional, server-scoped setup credential:
+// no key is embedded, and skipping it leaves lookups on Open Library and
+// iTunes alone (CORE-4282).
+func TestBundleGoogleBooksCredentialIsSecretSetupField(t *testing.T) {
+	b := Bundle()
+	if err := sdk.ValidateBundle(b); err != nil {
+		t.Fatalf("ValidateBundle: %v", err)
+	}
+	spec, ok := sdk.LibraryTypeByID(b, "audiobooks")
+	if !ok {
+		t.Fatal("audiobooks library type missing")
+	}
+
+	var googleScraper sdk.ScraperSpec
+	var foundGoogle bool
+	for _, s := range b.Scrapers {
+		switch s.ID {
+		case "google-books":
+			foundGoogle = true
+			googleScraper = s
+			if !s.OptionalAuth {
+				t.Error("google-books scraper OptionalAuth = false, want true")
+			}
+			if s.AuthRef != "google-books-api-key" {
+				t.Errorf("google-books scraper AuthRef = %q, want %q", s.AuthRef, "google-books-api-key")
+			}
+		case "itunes-audiobook", "open-library":
+			if s.OptionalAuth {
+				t.Errorf("scraper %q OptionalAuth = true, want false (keyless)", s.ID)
+			}
+		}
+	}
+	if !foundGoogle {
+		t.Fatal("google-books scraper missing")
+	}
+
+	const name = "google-books-api-key"
+	var foundField bool
+	for _, f := range spec.Setup.Fields {
+		if f.Name != name {
+			continue
+		}
+		foundField = true
+		if c := f.Credential; c == nil || c.Ref != googleScraper.AuthRef || !f.Secret || c.EffectiveScope() != sdk.CredentialScopeServer ||
+			c.SignupURL != "https://console.cloud.google.com/apis/credentials" ||
+			c.Degraded["en"] != "Book lookups use Open Library and iTunes only" {
+			t.Errorf("%s: want server-scoped credential with signup and degraded text, got %+v", name, c)
+		}
+		if f.Type != sdk.SetupFieldSecret || !f.IsSecret() || f.Required || !f.Advanced || f.Default != "" {
+			t.Errorf("%s: want optional advanced secret without default, got %+v", name, f)
+		}
+	}
+	if !foundField {
+		t.Errorf("setup field %s missing", name)
+	}
+
+	withKey := sdk.LibrarySetupInput{
+		Folders: []string{"/audiobooks"},
+		Values:  []sdk.LibrarySetupValue{{Name: name, Value: "test-key"}},
+	}
+	if err := sdk.ValidateLibrarySetupInput(spec.Setup, withKey); err != nil {
+		t.Fatalf("valid input with key refused: %v", err)
+	}
+	if got := withKey.NonSecret(spec.Setup); len(got.Values) != 0 {
+		t.Errorf("NonSecret kept %d secret values", len(got.Values))
+	}
+
+	withoutKey := sdk.LibrarySetupInput{
+		Folders: []string{"/audiobooks"},
+	}
+	if err := sdk.ValidateLibrarySetupInput(spec.Setup, withoutKey); err != nil {
+		t.Fatalf("valid input without key refused: %v", err)
+	}
+}
