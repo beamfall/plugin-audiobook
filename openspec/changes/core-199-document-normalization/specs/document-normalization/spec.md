@@ -51,10 +51,7 @@ distinguish identical text at different source positions.
 Plain text and Markdown input SHALL be valid UTF-8 after an optional UTF-8 BOM, SHALL contain no
 NUL byte, disallowed binary control, bidi override/isolate or unsafe default-ignorable format
 character, and SHALL fit the configured positive byte, character, section and paragraph limits.
-A title SHALL also fit its own fixed small byte and character ceilings independent of source input
-limits. A limit or validation failure SHALL produce no partial Document. The implementation SHALL
-also enforce fixed hard ceilings that callers cannot raise and SHALL revalidate every normalized
-title, heading and paragraph after markup/entity decoding.
+A limit or validation failure SHALL produce no partial Document.
 
 #### Scenario: Binary is disguised as text
 
@@ -65,6 +62,17 @@ title, heading and paragraph after markup/entity decoding.
 
 - **WHEN** input would exceed a byte, character, section or paragraph limit
 - **THEN** normalization rejects the whole input deterministically
+
+### Requirement: Title and hard ceilings are enforced independently of caller limits
+
+A title SHALL also fit its own fixed small byte and character ceilings independent of source input
+limits. The implementation SHALL also enforce fixed hard ceilings that callers cannot raise and
+SHALL revalidate every normalized title, heading and paragraph after markup/entity decoding.
+
+#### Scenario: Entity decoding grows a paragraph past the ceiling
+
+- **WHEN** a paragraph fits the input limits but exceeds a hard ceiling after entity decoding
+- **THEN** normalization rejects the whole input without returning a partial Document
 
 ### Requirement: Markdown active and external content is inert
 
