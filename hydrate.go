@@ -314,7 +314,36 @@ func cleanPersonRole(raw, defaultRole string) (string, string) {
 	if _, isRoleOnly := roleKeywords[strings.ToLower(name)]; isRoleOnly {
 		return "", role
 	}
-	return name, role
+	return normalizePersonName(name), role
+}
+
+var rePackedInitials = regexp.MustCompile(`^(?:\p{L}\.){2,}$`)
+
+// normalizePersonName gives one author one spelling: "Last, First" becomes
+// "First Last" (a trailing generational or degree suffix keeps its comma) and
+// packed initials such as "J.R.R." gain spaces ("J. R. R."), so "Tolkien,
+// J.R.R." and "J. R. R. Tolkien" resolve to the same Person.
+func normalizePersonName(name string) string {
+	if left, right, ok := strings.Cut(name, ","); ok && !strings.Contains(right, ",") {
+		left, right = strings.TrimSpace(left), strings.TrimSpace(right)
+		if left != "" && right != "" && !commaJoinSuffixes[strings.ToLower(right)] {
+			name = right + " " + left
+		}
+	}
+	fields := strings.Fields(name)
+	spaced := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if rePackedInitials.MatchString(field) {
+			for _, r := range field {
+				if r != '.' {
+					spaced = append(spaced, string(r)+".")
+				}
+			}
+			continue
+		}
+		spaced = append(spaced, field)
+	}
+	return strings.Join(spaced, " ")
 }
 
 func personKeySet(entries []personEntry) map[string]bool {

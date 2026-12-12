@@ -78,9 +78,9 @@ func TestMapHydration(t *testing.T) {
 				person("Rene Auberjonois", RoleNarrator, 3),
 				person("Kate Reading", RoleNarrator, 4),
 			}},
-		{"comma is not a separator",
+		{"comma is not a separator; Last, First flips",
 			map[string]string{"artist": "Sanderson, Brandon"}, flatPath,
-			[]HydrationRelation{person("Sanderson, Brandon", RoleAuthor, 0)}},
+			[]HydrationRelation{person("Brandon Sanderson", RoleAuthor, 0)}},
 		{"series tag with mvin",
 			map[string]string{"series": "Mistborn", "mvin": "02"}, flatPath,
 			[]HydrationRelation{series("Mistborn", "2", intPtr(2000))}},
@@ -249,7 +249,7 @@ func TestMapHydrationHygieneGoldenTowerValues(t *testing.T) {
 			want: []HydrationRelation{
 				person("Brian Christian", RoleAuthor, 0),
 				person("Tom Griffiths", RoleAuthor, 1),
-				person("Sanderson, Brandon", RoleNarrator, 2),
+				person("Brandon Sanderson", RoleNarrator, 2),
 				person("Martin Luther King, Jr.", RoleNarrator, 3),
 			},
 		},
@@ -321,5 +321,17 @@ func TestMapHydrationHygieneGoldenTowerValues(t *testing.T) {
 				t.Fatalf("Mapped = %v, want %v", got.Mapped, len(tc.want) > 0)
 			}
 		})
+	}
+}
+
+func TestParsePeopleNormalisesLastFirstAndInitials(t *testing.T) {
+	for _, raw := range []string{"Tolkien, J.R.R.", "J. R. R. Tolkien", "J.R.R. Tolkien"} {
+		got := parsePeople(raw, RoleAuthor)
+		if len(got) != 1 || got[0].name != "J. R. R. Tolkien" {
+			t.Errorf("parsePeople(%q) = %+v, want one J. R. R. Tolkien", raw, got)
+		}
+	}
+	if got := parsePeople("John Smith, Jr.", RoleAuthor); len(got) != 1 || got[0].name != "John Smith, Jr." {
+		t.Errorf("suffix kept: %+v", got)
 	}
 }
