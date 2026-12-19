@@ -40,3 +40,22 @@ func TestBundlePlayerSpecs(t *testing.T) {
 		t.Fatalf("accepted Player Specs = %v, want %v", accepted, want)
 	}
 }
+
+// TestBookPlayerSpecTransport pins the book transport the clients render
+// instead of a media-kind branch (CORE-3929): chapter steps around 30-second
+// skips and play/pause.
+func TestBookPlayerSpecTransport(t *testing.T) {
+	specs := audiobook.Bundle().PlayerSpecs
+	if len(specs) != 1 {
+		t.Fatalf("Player Specs = %d, want 1", len(specs))
+	}
+	book := specs[0]
+	wantPrimary := []string{"previous-chapter", "skip-back", "play-pause", "skip-forward", "next-chapter"}
+	if book.Transport == nil || !reflect.DeepEqual(book.Transport.Primary, wantPrimary) {
+		t.Fatalf("book transport = %+v, want primary %v", book.Transport, wantPrimary)
+	}
+	if book.Skip == nil || book.Skip.Back == nil || book.Skip.Forward == nil ||
+		*book.Skip.Back != 30 || *book.Skip.Forward != 30 {
+		t.Fatalf("book skip = %+v, want 30 back and 30 forward", book.Skip)
+	}
+}
