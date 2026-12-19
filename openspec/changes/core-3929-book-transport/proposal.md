@@ -1,0 +1,5 @@
+# Book transport
+
+CORE-3929 (ADR-0246, CORE-3877): the Mac Viewer and the iOS app still branch on "audio with chapters or Parts" to show a book's transport — previous chapter, back 30 s, play/pause, forward 30 s, next chapter — instead of rendering the Player Spec. The media-kind ratchet in beamfall-apple baselines those branches until the spec carries the controls. Declare them on the `book` spec: `transport.primary` [previous-chapter, skip-back, play-pause, skip-forward, next-chapter] and `skip` 30 back, 30 forward. The secondary row, inputs and options keep the `audio-long-form` preset and the existing overrides.
+
+Non-goals: the client changes (beamfall-apple, a separate PR once core serves this release); the chapter readout and remaining-time display, which have no Player Spec vocabulary. Evidence: package tests, including a test pinning the transport and skips and the existing zero-diagnostics validator test, gofmt, vet and strict specs. Rollback: drop the transport and skip overrides; books return to the preset's 15/30 row without chapter buttons.
