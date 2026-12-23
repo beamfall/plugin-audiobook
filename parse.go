@@ -157,7 +157,16 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 	} else if rawAlbum != "" {
 		parsed.Title = cleanAlbumTitle(rawAlbum, author, bookParentFolder(dir, parsed.Sequence))
 	}
-	usedAuthorFolder := false
+	// A matching album can confirm a numeric filename is the title even
+	// when we don't need the folder fallback. Keep disc folders separate.
+	trimmedStem := strings.TrimSpace(stemClean)
+	bareNumeric := reDigitsOnly.MatchString(trimmedStem)
+	isAuthorFolder := false
+	var folderTitle string
+	if parsed.Title == "" || (disc == 0 && bareNumeric && parsed.Title == trimmedStem) {
+		folderTitle = cleanBookFolderTitle(leafFolder, author, bookParentFolder(dir, parsed.Sequence))
+		isAuthorFolder = folderIsAuthor(folderTitle, tags)
+	}
 	if parsed.Title == "" {
 		// No album tag: the leaf folder usually names the book (the
 		// "Author/Series ##/Title/" convention). Two exceptions fall back to the
@@ -166,18 +175,16 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 		// file sits directly in the AUTHOR folder — proven when an author tag
 		// (album_artist/artist) matches the leaf folder, so the folder is the
 		// author and the title lives in the filename.
-		folder := cleanBookFolderTitle(leafFolder, author, bookParentFolder(dir, parsed.Sequence))
-		if folder == "" || folderIsAuthor(folder, tags) {
-			usedAuthorFolder = folderIsAuthor(folder, tags)
+		if folderTitle == "" || isAuthorFolder {
 			stemTitle := strings.TrimSpace(reTrailingStemPart.ReplaceAllString(stemClean, ""))
 			if stemTitle == "" {
 				stemTitle = stemClean
 			}
 			// Preserve an all-digit title (e.g. "1984.m4b") rather than
 			// stripping it to "" and falling back to the author folder name.
-			parsed.Title = firstNonEmpty(cleanName(stripLeadingOrdinal(stemTitle)), cleanName(stemTitle), folder)
+			parsed.Title = firstNonEmpty(cleanName(stripLeadingOrdinal(stemTitle)), cleanName(stemTitle), folderTitle)
 		} else {
-			parsed.Title = folder
+			parsed.Title = folderTitle
 		}
 	}
 
@@ -198,7 +205,7 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 		parsed.Index = fnDiscOrd
 		parsed.PartGroup = filepath.Clean(dir)
 	}
-	bareNumericFlatTitle := usedAuthorFolder && reDigitsOnly.MatchString(strings.TrimSpace(stemClean))
+	bareNumericFlatTitle := isAuthorFolder && bareNumeric
 	if parsed.PartGroup == "" && !bareNumericFlatTitle && !reLeadingDiscOnly.MatchString(stem) {
 		if m := reLeadingOrdinal.FindStringSubmatch(stem); m != nil {
 			if n := atoi(m[1]); validTrack(n, effDisc) {

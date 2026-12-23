@@ -731,6 +731,27 @@ func TestParseMediaFieldsExtraTags(t *testing.T) {
 func TestBareNumericTitleFalsePositiveGuards(t *testing.T) {
 	p := New()
 
+	const authorDir = "/lib/audiobooks/George Orwell"
+	for _, tc := range []struct {
+		name, authorKey, album, track string
+		index, end                    int
+		group                         string
+	}{
+		{"matching album", "album_artist", "1984", "", 0, 0, ""},
+		{"artist fallback and invalid track", "artist", "1984", "0/5", 0, 0, ""},
+		{"explicit track wins", "album_artist", "1984", "3/5", 3, 5, authorDir},
+		{"different album retains filename ordinal", "album_artist", "Collected Works", "", 1984, 0, authorDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := p.Parse(authorDir+"/1984.m4b", sdk.ParseProbe{
+				Tags: map[string]string{tc.authorKey: "George Orwell", "album": tc.album, "track": tc.track},
+			})
+			if !ok || got.Title != tc.album || got.Index != tc.index || got.IndexEnd != tc.end || got.PartGroup != tc.group {
+				t.Fatalf("Parse = %+v, ok=%v; want title %q, index %d/%d, group %q", got, ok, tc.album, tc.index, tc.end, tc.group)
+			}
+		})
+	}
+
 	t.Run("flat author folder preserves bare numeric title", func(t *testing.T) {
 		got, ok := p.Parse("/lib/audiobooks/George Orwell/1984.m4b", sdk.ParseProbe{
 			Tags: map[string]string{"album_artist": "George Orwell"},
