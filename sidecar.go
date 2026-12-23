@@ -295,15 +295,16 @@ var (
 // a book. List fields accept a string, a string list or a list of objects
 // with a name (and, for series, a sequence).
 type absMetadata struct {
-	Title         string          `json:"title"`
-	Authors       json.RawMessage `json:"authors"`
-	Narrators     json.RawMessage `json:"narrators"`
-	Series        json.RawMessage `json:"series"`
-	Genres        json.RawMessage `json:"genres"`
-	PublishedYear json.RawMessage `json:"publishedYear"`
-	Publisher     string          `json:"publisher"`
-	Description   string          `json:"description"`
-	ISBN          string          `json:"isbn"`
+	Title          string          `json:"title"`
+	Authors        json.RawMessage `json:"authors"`
+	Narrators      json.RawMessage `json:"narrators"`
+	Series         json.RawMessage `json:"series"`
+	SeriesSequence json.RawMessage `json:"seriesSequence"`
+	Genres         json.RawMessage `json:"genres"`
+	PublishedYear  json.RawMessage `json:"publishedYear"`
+	Publisher      string          `json:"publisher"`
+	Description    string          `json:"description"`
+	ISBN           string          `json:"isbn"`
 }
 
 func parseMetadataJSON(data []byte) (sidecarValues, error) {
@@ -321,10 +322,14 @@ func parseMetadataJSON(data []byte) (sidecarValues, error) {
 		narrators: names(jsonEntries(doc.Narrators)),
 		genres:    names(jsonEntries(doc.Genres)),
 	}
-	for _, entry := range jsonEntries(doc.Series) {
+	topSeq := jsonScalar(doc.SeriesSequence)
+	rawSeries := jsonEntries(doc.Series)
+	for i, entry := range rawSeries {
 		if entry.sequence == "" {
 			if m := reSidecarSeries.FindStringSubmatch(entry.name); m != nil {
 				entry = sidecarSeries{name: m[1], sequence: strings.TrimSpace(m[2])}
+			} else if i == 0 && topSeq != "" {
+				entry.sequence = topSeq
 			}
 		}
 		if entry.name = strings.TrimSpace(entry.name); entry.name != "" {

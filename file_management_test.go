@@ -89,3 +89,40 @@ func TestFileManagementConformance(t *testing.T) {
 		},
 	})
 }
+
+func TestMetadataJSONSeriesSequenceRoundTrip(t *testing.T) {
+	cases := []struct {
+		name         string
+		raw          string
+		wantSeries   string
+		wantSequence string
+	}{
+		{
+			name:         "fractional string seriesSequence",
+			raw:          `{"title":"Edgedancer","series":"The Stormlight Archive","seriesSequence":"2.5"}`,
+			wantSeries:   "The Stormlight Archive",
+			wantSequence: "2.5",
+		},
+		{
+			name:         "numeric seriesSequence with series list",
+			raw:          `{"title":"Oathbringer","series":["The Stormlight Archive"],"seriesSequence":3}`,
+			wantSeries:   "The Stormlight Archive",
+			wantSequence: "3",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseMetadataJSON([]byte(tc.raw))
+			if err != nil {
+				t.Fatalf("parseMetadataJSON: %v", err)
+			}
+			if len(got.series) != 1 {
+				t.Fatalf("series count = %d, want 1 (%+v)", len(got.series), got.series)
+			}
+			if got.series[0].name != tc.wantSeries || got.series[0].sequence != tc.wantSequence {
+				t.Fatalf("series[0] = %+v, want {name:%q sequence:%q}", got.series[0], tc.wantSeries, tc.wantSequence)
+			}
+		})
+	}
+}

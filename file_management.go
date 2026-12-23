@@ -66,13 +66,16 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 			EmbedArtworkSlot: "poster",
 			FieldMappings: []sdk.TagFieldMappingSpec{
 				{
+					// Book title maps to album tags on audio files so multi-file
+					// audiobooks keep their distinct per-chapter TIT2/TITLE/©nam
+					// titles intact (PartMarkerTitle reads TIT2 first).
 					Source: "title",
 					FormatKeys: map[string]string{
 						"json-sidecar": "title",
 						"opf-sidecar":  "dc:title",
-						"id3v2":        "TIT2",
-						"vorbis":       "TITLE",
-						"mp4":          "©nam",
+						"id3v2":        "TALB",
+						"vorbis":       "ALBUM",
+						"mp4":          "©alb",
 					},
 					MultiValue: "first",
 					Writable:   true,
@@ -82,7 +85,7 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 					FormatKeys: map[string]string{
 						"json-sidecar": "subtitle",
 						"opf-sidecar":  "calibre:subtitle",
-						"id3v2":        "TIT3",
+						"id3v2":        "TXXX:SUBTITLE",
 						"vorbis":       "SUBTITLE",
 						"mp4":          "----:com.apple.iTunes:SUBTITLE",
 					},
@@ -174,6 +177,11 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 					Writable:   true,
 				},
 				{
+					// credited-on is this bundle's sole person-to-media credit
+					// relation (distinguished by the role attribute: author,
+					// narrator, translator). Hosts filter by role="author" when
+					// writing author tags; narrators are mapped separately via
+					// media.narrator above.
 					Source: "rel.credited-on.title",
 					FormatKeys: map[string]string{
 						"json-sidecar": "authors",
