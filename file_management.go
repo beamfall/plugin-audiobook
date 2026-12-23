@@ -13,7 +13,7 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 			{
 				ID:          "series-aware",
 				DisplayName: sdk.LocaleString{"en": "Author / Series / Title", "fr": "Auteur / Série / Titre"},
-				Template:    `{rel.credited-on.title??"Unknown Author"}/[{rel.contains-book.title}/][{rel.contains-book@attr.sequence|pad:2} - ]{title}[ ({year})][ - {media.narrator}]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
+				Template:    `{rel.credited-on.title??"Unknown Author"}/[{rel.contains-book.title}/][{rel.contains-book@attr.sequence|pad:2} - ]{title}[ ({year})][ (Read by {media.narrator})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
 				Default:     true,
 			},
 			{

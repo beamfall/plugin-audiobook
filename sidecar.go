@@ -80,6 +80,7 @@ type sidecarSeries struct {
 // sidecarValues are the values one sidecar source supplies.
 type sidecarValues struct {
 	title, summary, publisher, isbn string
+	subtitle, asin, language        string
 	year                            int
 	authors, narrators, genres      []string
 	series                          []sidecarSeries
@@ -238,6 +239,9 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 		merged.summary = firstNonEmpty(merged.summary, source.summary)
 		merged.publisher = firstNonEmpty(merged.publisher, source.publisher)
 		merged.isbn = firstNonEmpty(merged.isbn, source.isbn)
+		merged.subtitle = firstNonEmpty(merged.subtitle, source.subtitle)
+		merged.asin = firstNonEmpty(merged.asin, source.asin)
+		merged.language = firstNonEmpty(merged.language, source.language)
 		if merged.year == 0 {
 			merged.year = source.year
 		}
@@ -264,6 +268,9 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 		{Name: "narrator", Text: strings.Join(names, ", ")},
 		{Name: "publisher", Text: merged.publisher},
 		{Name: "isbn", Text: merged.isbn},
+		{Name: "subtitle", Text: merged.subtitle},
+		{Name: "asin", Text: merged.asin},
+		{Name: "language", Text: merged.language},
 	} {
 		if field.Text != "" {
 			out.MediaFields = append(out.MediaFields, field)
@@ -305,6 +312,9 @@ type absMetadata struct {
 	Publisher      string          `json:"publisher"`
 	Description    string          `json:"description"`
 	ISBN           string          `json:"isbn"`
+	Subtitle       json.RawMessage `json:"subtitle"`
+	ASIN           json.RawMessage `json:"asin"`
+	Language       json.RawMessage `json:"language"`
 }
 
 func parseMetadataJSON(data []byte) (sidecarValues, error) {
@@ -317,6 +327,9 @@ func parseMetadataJSON(data []byte) (sidecarValues, error) {
 		summary:   cleanSidecarHTML(doc.Description),
 		publisher: strings.TrimSpace(doc.Publisher),
 		isbn:      strings.TrimSpace(doc.ISBN),
+		subtitle:  jsonScalar(doc.Subtitle),
+		asin:      jsonScalar(doc.ASIN),
+		language:  jsonScalar(doc.Language),
 		year:      sidecarYear(jsonScalar(doc.PublishedYear)),
 		authors:   names(jsonEntries(doc.Authors)),
 		narrators: names(jsonEntries(doc.Narrators)),
@@ -426,6 +439,8 @@ func parseOPF(data []byte) (sidecarValues, error) {
 		}
 		if start.Name.Local == "meta" {
 			switch strings.ToLower(xmlAttr(start, "name")) {
+			case "calibre:subtitle":
+				values.subtitle = firstNonEmpty(values.subtitle, strings.TrimSpace(xmlAttr(start, "content")))
 			case "calibre:series":
 				series.name = strings.TrimSpace(xmlAttr(start, "content"))
 			case "calibre:series_index":
@@ -433,7 +448,7 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			}
 			continue
 		}
-		if !slices.Contains([]string{"title", "creator", "description", "publisher", "date", "identifier", "subject"}, start.Name.Local) {
+		if !slices.Contains([]string{"title", "creator", "description", "publisher", "date", "identifier", "subject", "language"}, start.Name.Local) {
 			continue
 		}
 		var element struct {
@@ -460,13 +475,17 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			values.summary = firstNonEmpty(values.summary, cleanSidecarHTML(text))
 		case "publisher":
 			values.publisher = firstNonEmpty(values.publisher, text)
+		case "language":
+			values.language = firstNonEmpty(values.language, text)
 		case "date":
 			if values.year == 0 {
 				values.year = sidecarYear(text)
 			}
 		case "identifier":
 			scheme := strings.ToLower(xmlAttr(start, "scheme"))
-			if scheme == "isbn" || strings.HasPrefix(strings.ToLower(text), "urn:isbn:") {
+			if scheme == "asin" {
+				values.asin = firstNonEmpty(values.asin, text)
+			} else if scheme == "isbn" || strings.HasPrefix(strings.ToLower(text), "urn:isbn:") {
 				values.isbn = firstNonEmpty(values.isbn, reSidecarISBNValue.ReplaceAllString(text, ""))
 			}
 		case "subject":
