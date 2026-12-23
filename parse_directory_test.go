@@ -376,6 +376,17 @@ func TestCodexReviewEdgeCases(t *testing.T) {
 	})
 }
 
+func TestBookGroupingBoundaries(t *testing.T) {
+	for _, dir := range []string{"/media/mp3", "/Author/Dune/Dune (Abridged)", "/Author/Dune/Dune (Unabridged)"} {
+		if got, _ := bookDir(dir); got != dir {
+			t.Errorf("bookDir(%q) = %q", dir, got)
+		}
+	}
+	if title, disc := cleanAlbumAndDisc("The Tape 1 Mystery", "", ""); title != "The Tape 1 Mystery" || disc != 0 {
+		t.Errorf("album = %q, disc = %d", title, disc)
+	}
+}
+
 func TestParseDirectoryPreservesFolderMetadataAndGuardsDiscStems(t *testing.T) {
 	parser := New()
 
@@ -392,6 +403,9 @@ func TestParseDirectoryPreservesFolderMetadataAndGuardsDiscStems(t *testing.T) {
 		t.Fatalf("order = %v", order)
 	}
 	got := results[dir+"/Disc 1.mp3"]
+	if got.ProviderIDs["asin"] != "B003ZWFO7E" || got.HintSource != sdk.ParseHintSourceFilename {
+		t.Fatalf("missing ASIN lookup evidence: %+v", got)
+	}
 	if got.Year != 2010 || got.Sequence != "1" || got.Hints["asin"] != "B003ZWFO7E" {
 		t.Fatalf("got = %+v, want Year=2010 Sequence=1 Hints[asin]=B003ZWFO7E", got)
 	}
@@ -410,7 +424,7 @@ func TestParseDirectoryPreservesFolderMetadataAndGuardsDiscStems(t *testing.T) {
 		HasAudio: true,
 		Tags:     map[string]string{"----:com.apple.itunes:asin": "B000000001"},
 	})
-	if !ok || parsed.Hints["asin"] != "" {
+	if !ok || parsed.Hints["asin"] != "" || parsed.ProviderIDs != nil || parsed.HintSource != sdk.ParseHintSourceNone {
 		t.Fatalf("folder ASIN hint was not suppressed by iTunes ASIN tag: %+v", parsed.Hints)
 	}
 }

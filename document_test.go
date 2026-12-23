@@ -383,7 +383,7 @@ func BenchmarkNormalizeDocumentMarkdownUnmatchedDelimiters(b *testing.B) {
 }
 
 func TestNormalizeDocumentMarkdownCodeFenceBeforeScriptStrip(t *testing.T) {
-	source := "```html\n<script>\n```\n\nProse after fence.\n"
+	source := "```html\n<script>\n```\nProse after fence.\n<script>\n```\nhidden\n```\n</script>"
 	doc, err := NormalizeDocument(DocumentFormatMarkdown, []byte(source), "Book", DocumentLimits{})
 	if err != nil {
 		t.Fatal(err)
@@ -395,7 +395,7 @@ func TestNormalizeDocumentMarkdownCodeFenceBeforeScriptStrip(t *testing.T) {
 			all.WriteByte('\n')
 		}
 	}
-	if !strings.Contains(all.String(), "Prose after fence.") {
+	if !strings.Contains(all.String(), "Prose after fence.") || strings.Contains(all.String(), "hidden") {
 		t.Fatalf("prose after fenced <script> was lost: %q", all.String())
 	}
 }

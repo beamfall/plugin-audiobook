@@ -437,12 +437,16 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			continue
 		}
 		var element struct {
-			Text string `xml:",innerxml"`
+			Text  string `xml:",chardata"`
+			Inner string `xml:",innerxml"`
 		}
 		if err := decoder.DecodeElement(&element, &start); err != nil {
 			return sidecarValues{}, err
 		}
-		text := strings.TrimSpace(html.UnescapeString(element.Text))
+		text := strings.TrimSpace(element.Text)
+		if start.Name.Local == "description" && !strings.Contains(element.Inner, "<![CDATA[") {
+			text = element.Inner
+		}
 		if text == "" {
 			continue
 		}
@@ -457,7 +461,7 @@ func parseOPF(data []byte) (sidecarValues, error) {
 				values.narrators = append(values.narrators, text)
 			}
 		case "description":
-			values.summary = firstNonEmpty(values.summary, cleanSidecarHTML(element.Text))
+			values.summary = firstNonEmpty(values.summary, cleanSidecarHTML(text))
 		case "publisher":
 			values.publisher = firstNonEmpty(values.publisher, text)
 		case "date":

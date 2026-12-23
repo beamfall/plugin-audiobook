@@ -287,6 +287,19 @@ func TestMapHydrationHygieneGoldenTowerValues(t *testing.T) {
 			},
 		},
 		{
+			name: "explicit narrator overrides composer without removing a co-author",
+			tags: map[string]string{
+				"album_artist": "Alice Smith, Bob Jones",
+				"composer":     "Alice Smith",
+				"narrator":     "Carol Green",
+			},
+			want: []HydrationRelation{
+				person("Alice Smith", RoleAuthor, 0),
+				person("Bob Jones", RoleAuthor, 1),
+				person("Carol Green", RoleNarrator, 2),
+			},
+		},
+		{
 			name: "artist equals composer falls back to author tag when present",
 			tags: map[string]string{
 				"artist":   "Kaleo Griffith",
@@ -350,6 +363,9 @@ func TestCreditsKeepsSelfNarratingCoAuthorAndSplitsMononymAfterFullName(t *testi
 		t.Fatalf("self-narrating co-author relations =\n  %+v\nwant\n  %+v", got.Relations, want)
 	}
 
+	if people := parsePeople("Plato, Bertrand Russell", RoleAuthor); len(people) != 2 || people[0].name != "Plato" || people[1].name != "Bertrand Russell" {
+		t.Fatalf("mononym before full name: %+v", people)
+	}
 	people := parsePeople("Neil Gaiman, Plato", RoleAuthor)
 	if len(people) != 2 || people[0].name != "Neil Gaiman" || people[1].name != "Plato" {
 		t.Fatalf("parsePeople(\"Neil Gaiman, Plato\") = %+v, want [Neil Gaiman, Plato]", people)

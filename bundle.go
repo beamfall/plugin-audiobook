@@ -21,7 +21,7 @@ package audiobook
 
 import sdk "github.com/beamfall/plugin-sdk"
 
-const openLibraryMaxAuthorLookups = 8
+const openLibraryMaxAuthorLookups = 16
 
 // Bundle returns the Audiobook plugin's declarative contribution.
 func Bundle() sdk.Bundle {
@@ -340,6 +340,10 @@ func Bundle() sdk.Bundle {
 				CandidatesPath:  "items",
 				CandidateIDPath: "id",
 				LookupTemplate:  "/volumes/{id}",
+				LookupByIDTemplate: map[string]string{
+					"isbn": "/volumes?q=isbn:{id}&maxResults=1",
+				},
+				LookupByIDRecordIDPaths: map[string]string{"isbn": "items.0.id"},
 				FieldMap: map[string]string{
 					"title":          "volumeInfo.title",
 					"summary":        "volumeInfo.description",
@@ -378,6 +382,13 @@ func Bundle() sdk.Bundle {
 				CandidateIDPath: "key",
 				// {key} is "/works/OL…W"; the lookup path is "{id}.json".
 				LookupTemplate: "{id}.json",
+				// Resolve editions to work keys so both identifiers use the
+				// ordinary work description, cover and author mappings.
+				LookupByIDTemplate: map[string]string{
+					"isbn": "/search.json?isbn={id}&fields=key&limit=1",
+					"asin": "/search.json?q=id_amazon:{id}&fields=key&limit=1",
+				},
+				LookupByIDRecordIDPaths: map[string]string{"isbn": "docs.0.key", "asin": "docs.0.key"},
 				FieldMap: map[string]string{
 					"title":   "title",
 					"summary": "description||description.value",

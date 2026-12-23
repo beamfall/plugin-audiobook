@@ -362,6 +362,7 @@ func normalizeMarkdown(text string, limits DocumentLimits) ([]DocumentSection, e
 	visitDocumentLines(text, func(raw string) bool {
 		trimmed := strings.TrimSpace(raw)
 		if marker, width, ok := markdownFence(trimmed); ok {
+			flushParagraph()
 			if !inFence {
 				inFence, fenceMarker, fenceWidth = true, marker, width
 			} else if marker == fenceMarker && width >= fenceWidth {
@@ -518,64 +519,23 @@ func stripMarkdownBlockPrefix(line string) string {
 // outside the fence.
 func suppressActiveHTMLMarkdown(text string) string {
 	var out strings.Builder
-	var outside strings.Builder
-	inFence := false
-	fenceMarker := byte(0)
-	fenceWidth := 0
-	flushOutside := func() {
-		if outside.Len() > 0 {
-			out.WriteString(suppressActiveHTML(outside.String()))
-			outside.Reset()
-		}
-	}
-	for start := 0; start <= len(text); {
-		end := strings.IndexByte(text[start:], '\n')
-		hasNewline := end >= 0
-		var line string
-		if hasNewline {
-			end += start
-			line = text[start:end]
-		} else {
-			line = text[start:]
-		}
+	var fenceMarker byte
+	var fenceWidth int
+	for line := range strings.SplitAfterSeq(text, "\n") {
 		if marker, width, ok := markdownFence(strings.TrimSpace(line)); ok {
-			if !inFence {
-				flushOutside()
-				inFence, fenceMarker, fenceWidth = true, marker, width
-				out.WriteString(line)
-				if hasNewline {
-					out.WriteByte('\n')
-				}
+			if fenceMarker == 0 {
+				fenceMarker, fenceWidth = marker, width
 			} else if marker == fenceMarker && width >= fenceWidth {
-				inFence = false
-				out.WriteString(line)
-				if hasNewline {
-					out.WriteByte('\n')
-				}
-			} else {
-				out.WriteString(line)
-				if hasNewline {
-					out.WriteByte('\n')
-				}
+				fenceMarker = 0
 			}
-		} else if inFence {
-			out.WriteString(line)
-			if hasNewline {
-				out.WriteByte('\n')
-			}
-		} else {
-			outside.WriteString(line)
-			if hasNewline {
-				outside.WriteByte('\n')
-			}
+		} else if fenceMarker != 0 {
+			// Defer these tags to the paragraph-local inline pass. Active
+			// elements outside the fence can still span the entire block.
+			line = strings.ReplaceAll(line, "<", "&lt;")
 		}
-		if !hasNewline {
-			break
-		}
-		start = end + 1
+		out.WriteString(line)
 	}
-	flushOutside()
-	return out.String()
+	return suppressActiveHTML(out.String())
 }
 
 // suppressActiveHTML removes active-element tags and their contents before

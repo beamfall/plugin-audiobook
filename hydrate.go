@@ -275,7 +275,9 @@ func splitPersonCommas(chunk string) []string {
 		parts = append(parts, cleaned)
 	}
 	if len(parts) == 2 && !nonPersonPlaceholders[strings.ToLower(parts[0])] && !nonPersonPlaceholders[strings.ToLower(parts[1])] {
-		if len(strings.Fields(parts[0])) == 1 {
+		// A full name beside a mononym is a pair of people. Keep the
+		// inverted surname convention for a single given name or initials.
+		if len(strings.Fields(parts[0])) == 1 && (!strings.Contains(parts[1], " ") || strings.Contains(parts[1], ".")) {
 			return []string{parts[0] + ", " + parts[1]}
 		}
 	}
@@ -383,11 +385,12 @@ type credit struct {
 func credits(tags map[string]string) []HydrationRelation {
 	composerEntries := parsePeople(tags["composer"], RoleNarrator)
 	composerKeys := personKeySet(composerEntries)
+	narratorEntries := parsePeople(tags["narrator"], RoleNarrator)
+	tagAuthorEntries := parsePeople(tags["author"], RoleAuthor)
 
 	authorEntries := parsePeople(tags["album_artist"], RoleAuthor)
 	if len(authorEntries) == 0 {
 		artistEntries := parsePeople(tags["artist"], RoleAuthor)
-		tagAuthorEntries := parsePeople(tags["author"], RoleAuthor)
 		if len(artistEntries) > 0 && len(tagAuthorEntries) > 0 && allPeopleInSet(artistEntries, composerKeys) {
 			authorEntries = tagAuthorEntries
 		} else if len(artistEntries) > 0 {
@@ -396,8 +399,8 @@ func credits(tags map[string]string) []HydrationRelation {
 			authorEntries = tagAuthorEntries
 		}
 	}
-	tagAuthorKeys := personKeySet(parsePeople(tags["author"], RoleAuthor))
-	if len(composerKeys) > 0 && hasPersonOutsideSet(authorEntries, composerKeys) {
+	if len(narratorEntries) == 0 && len(composerKeys) > 0 && hasPersonOutsideSet(authorEntries, composerKeys) {
+		tagAuthorKeys := personKeySet(tagAuthorEntries)
 		filtered := authorEntries[:0]
 		for _, entry := range authorEntries {
 			if entry.role == RoleAuthor && composerKeys[foldKey(entry.name)] && !tagAuthorKeys[foldKey(entry.name)] {
@@ -408,7 +411,6 @@ func credits(tags map[string]string) []HydrationRelation {
 		authorEntries = filtered
 	}
 
-	narratorEntries := parsePeople(tags["narrator"], RoleNarrator)
 	if len(narratorEntries) == 0 {
 		narratorEntries = composerEntries
 	}

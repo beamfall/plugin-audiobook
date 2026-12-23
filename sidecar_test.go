@@ -182,6 +182,13 @@ func TestSidecarOwnedRelationsAndBundleField(t *testing.T) {
 	t.Fatalf("bundle does not declare text Media field %q", SidecarSignatureField)
 }
 
+func TestSidecarOPFCDATA(t *testing.T) {
+	got, err := parseOPF([]byte(`<metadata><title><![CDATA[A & B]]></title><description><![CDATA[<p>A</p><p>B</p>]]></description></metadata>`))
+	if err != nil || got.title != "A & B" || got.summary != "A B" {
+		t.Fatalf("CDATA fields: %+v, %v", got, err)
+	}
+}
+
 func TestSidecarOPFInnerXMLSpacingAndDigitGatedSeries(t *testing.T) {
 	dir := t.TempDir()
 	opf := `<?xml version="1.0" encoding="utf-8"?>

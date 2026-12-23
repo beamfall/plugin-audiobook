@@ -36,6 +36,7 @@
 package audiobook
 
 import (
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -240,7 +241,7 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 	if parsed.Year == 0 {
 		parsed.Year = folder.Year
 	}
-	parsed.Hints = folderHints(folder, tags)
+	setFolderIDs(&parsed, folderHints(folder, tags))
 
 	if parsed.Title == "" {
 		return sdk.ParsedMedia{}, false
@@ -352,13 +353,8 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 	_, seq := seriesFromFolder(filepath.Join(dir, "_"))
 	parentFolder := bookParentFolder(book, seq)
 
-	dirAuthor := ""
-	for _, path := range paths {
-		if a := tagValue(probes[path].Tags, "album_artist", "artist"); a != "" {
-			dirAuthor = a
-			break
-		}
-	}
+	dirTags := mergedDirectoryTags(paths, probes)
+	dirAuthor := tagValue(dirTags, "album_artist", "artist")
 
 	albumTitles := map[string]string{}
 	firstAlbumKey := ""
@@ -538,7 +534,6 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		return strings.Compare(a.path, b.path)
 	})
 
-	dirTags := mergedDirectoryTags(paths, probes)
 	folder := folderEvidence(paths[0], dirTags)
 	if seq == "" {
 		seq = folder.Sequence
@@ -556,15 +551,16 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		if discDir > 0 {
 			idx = discDir*discStride + i + 1
 		}
-		out[e.path] = sdk.ParsedMedia{
+		parsed := sdk.ParsedMedia{
 			Class:     ClassAudiobook,
 			Title:     title,
 			Sequence:  seq,
 			Year:      year,
 			Index:     idx,
 			PartGroup: groupKey,
-			Hints:     hints,
 		}
+		setFolderIDs(&parsed, hints)
+		out[e.path] = parsed
 	}
 	return out, "", true
 }
@@ -655,18 +651,22 @@ func albumAbridgement(raw string) string {
 func mergedDirectoryTags(paths []string, probes map[string]sdk.ParseProbe) map[string]string {
 	merged := map[string]string{}
 	for _, path := range paths {
-		for k, v := range probes[path].Tags {
-			v = strings.TrimSpace(v)
-			if v == "" {
-				continue
-			}
-			lk := strings.ToLower(k)
-			if _, exists := merged[lk]; !exists {
-				merged[lk] = v
+		for k := range probes[path].Tags {
+			if merged[k] == "" {
+				merged[k] = strings.TrimSpace(probes[path].Tags[k])
 			}
 		}
 	}
 	return merged
+}
+
+// Keep search hints independent from the provider IDs used for direct lookup.
+func setFolderIDs(parsed *sdk.ParsedMedia, hints map[string]string) {
+	if len(hints) != 0 {
+		parsed.Hints = maps.Clone(hints)
+		parsed.ProviderIDs = maps.Clone(hints)
+		parsed.HintSource = sdk.ParseHintSourceFilename
+	}
 }
 
 // folderHints carries the folder's ASIN and ISBN as identification search
@@ -719,13 +719,15 @@ func bookDir(dir string) (string, int) {
 	base := filepath.Base(dir)
 	parent := filepath.Dir(dir)
 	parentBase := filepath.Base(parent)
-	if cleanName(parentBase) != "" {
+	// Keep the first path component as a library boundary, not a book.
+	grandparent := filepath.Dir(parent)
+	if cleanName(parentBase) != "" && grandparent != filepath.Dir(grandparent) {
 		flattens := wrapperFolders[strings.ToLower(strings.TrimSpace(base))]
 		if !flattens {
 			childClean := cleanBookFolderTitle(base, "", "")
-			grandparent := filepath.Base(filepath.Dir(parent))
-			parentClean := cleanBookFolderTitle(parentBase, "", grandparent)
-			flattens = childClean != "" && parentClean != "" && strings.EqualFold(childClean, parentClean)
+			parentClean := cleanBookFolderTitle(parentBase, "", filepath.Base(grandparent))
+			flattens = childClean != "" && parentClean != "" && strings.EqualFold(childClean, parentClean) &&
+				albumAbridgement(base) == albumAbridgement(parentBase)
 		}
 		if flattens {
 			dir = parent
@@ -916,7 +918,7 @@ func stripAndExtractDisc(s string) (string, int) {
 			}
 			cur = strings.TrimSpace(cur[:loc[0]])
 			changed = true
-		} else if loc := reInlineDisc.FindStringSubmatchIndex(cur); loc != nil {
+		} else if loc := reInlineDisc.FindStringSubmatchIndex(cur); loc != nil && (loc[0] == 0 || reTrailingPartOrdinal.MatchString(cur[loc[1]:])) {
 			if disc == 0 {
 				disc = atoi(cur[loc[2]:loc[3]])
 			}

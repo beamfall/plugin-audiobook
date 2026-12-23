@@ -16,8 +16,8 @@ import (
 
 func TestOpenLibraryAuthorLookupsStayBounded(t *testing.T) {
 	entityMap := openLibraryAuthorEntityMap(t)
-	if entityMap.MaxLookups != openLibraryMaxAuthorLookups {
-		t.Fatalf("Open Library author MaxLookups = %d, want %d", entityMap.MaxLookups, openLibraryMaxAuthorLookups)
+	if entityMap.MaxLookups != 16 {
+		t.Fatalf("Open Library author MaxLookups = %d, want 16", entityMap.MaxLookups)
 	}
 
 	doer := &countingDoer{authorRefs: entityMap.MaxLookups + 3}
@@ -453,6 +453,34 @@ func TestBundleMediaFieldsAndGoogleBooksMetadataMappings(t *testing.T) {
 	}
 	if len(b.LockableMediaFields) == 0 {
 		t.Fatal("LockableMediaFields is empty")
+	}
+}
+
+func TestFolderIdentifierLookups(t *testing.T) {
+	parsed, ok := New().Parse("/Books/Pride and Prejudice [9780141439518] [B0160EWT8K]/01.mp3", sdk.ParseProbe{HasAudio: true})
+	if !ok || parsed.HintSource != sdk.ParseHintSourceFilename {
+		t.Fatalf("missing path evidence: %+v", parsed)
+	}
+	scrapers := Bundle().Scrapers
+	for _, tc := range []struct{ scraper, provider, request, recordPath string }{
+		{"google-books", "isbn", "/volumes?q=isbn:9780141439518&maxResults=1", "items.0.id"},
+		{"open-library", "isbn", "/search.json?isbn=9780141439518&fields=key&limit=1", "docs.0.key"},
+		{"open-library", "asin", "/search.json?q=id_amazon:B0160EWT8K&fields=key&limit=1", "docs.0.key"},
+	} {
+		t.Run(tc.scraper+"/"+tc.provider, func(t *testing.T) {
+			i := slices.IndexFunc(scrapers, func(s sdk.ScraperSpec) bool { return s.ID == tc.scraper })
+			if i < 0 {
+				t.Fatal("missing scraper")
+			}
+			s := scrapers[i]
+			request := strings.ReplaceAll(s.LookupByIDTemplate[tc.provider], "{id}", parsed.ProviderIDs[tc.provider])
+			if request != tc.request {
+				t.Errorf("request = %q, want %q", request, tc.request)
+			}
+			if path := s.LookupByIDRecordIDPaths[tc.provider]; path != tc.recordPath || s.LookupTemplate == "" {
+				t.Errorf("record path = %q, lookup = %q", path, s.LookupTemplate)
+			}
+		})
 	}
 }
 
