@@ -13,13 +13,15 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 			{
 				ID:          "series-aware",
 				DisplayName: sdk.LocaleString{"en": "Author / Series / Title", "fr": "Auteur / Série / Titre"},
-				Template:    `{rel.credited-on.title??"Unknown Author"}/[{rel.contains-book.title}/][{rel.contains-book@attr.sequence|pad:2} - ]{title}[ ({year})][ (Read by {media.narrator})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
-				Default:     true,
+				// Repeat a known author in the book folder for untagged credit recovery.
+				// The marked series folder also identifies series without a position.
+				Template: `{rel.credited-on.title??"Unknown Author"}/[Series - {rel.contains-book.title}/][{rel.contains-book@attr.sequence|pad:2} - ][{rel.credited-on.title} - ]{title}[ ({year})][ (Read by {media.narrator})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
+				Default:  true,
 			},
 			{
 				ID:          "flat-author-title",
 				DisplayName: sdk.LocaleString{"en": "Author / Title (Flat)", "fr": "Auteur / Titre (plat)"},
-				Template:    `{rel.credited-on.title??"Unknown Author"}/{title}[ ({year})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
+				Template:    `{rel.credited-on.title??"Unknown Author"}/[{rel.credited-on.title} - ]{title}[ ({year})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
 			},
 		},
 		CompanionSidecars: []sdk.CompanionSidecarSpec{
@@ -167,7 +169,7 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 				{
 					Source: "media.release-date",
 					FormatKeys: map[string]string{
-						"json-sidecar": "publishedYear",
+						"json-sidecar": "publishedDate",
 						"opf-sidecar":  "dc:date",
 						"id3v2":        "TDRC",
 						"vorbis":       "DATE",

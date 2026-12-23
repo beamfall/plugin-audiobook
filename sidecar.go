@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // SidecarSignatureField is the declared text Media field Core's sidecar seam
@@ -36,7 +37,8 @@ const maxSidecarBytes = 1 << 20
 
 var errSidecarTooLarge = errors.New("audiobook sidecar too large")
 
-// SidecarField is one text Media field a sidecar sets.
+// SidecarField carries a Media value in its canonical text form, including
+// "true"/"false" for abridged and YYYY-MM-DD for release-date.
 type SidecarField struct {
 	Name string
 	Text string
@@ -81,6 +83,7 @@ type sidecarSeries struct {
 type sidecarValues struct {
 	title, summary, publisher, isbn string
 	subtitle, asin, language        string
+	abridged, releaseDate           string
 	year                            int
 	authors, narrators, genres      []string
 	series                          []sidecarSeries
@@ -242,8 +245,13 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 		merged.subtitle = firstNonEmpty(merged.subtitle, source.subtitle)
 		merged.asin = firstNonEmpty(merged.asin, source.asin)
 		merged.language = firstNonEmpty(merged.language, source.language)
+		merged.abridged = firstNonEmpty(merged.abridged, source.abridged)
 		if merged.year == 0 {
 			merged.year = source.year
+		}
+		// A lower-priority date may refine a year but must not contradict it.
+		if source.year == merged.year {
+			merged.releaseDate = firstNonEmpty(merged.releaseDate, source.releaseDate)
 		}
 		if len(merged.authors) == 0 {
 			merged.authors = source.authors
@@ -271,6 +279,8 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 		{Name: "subtitle", Text: merged.subtitle},
 		{Name: "asin", Text: merged.asin},
 		{Name: "language", Text: merged.language},
+		{Name: "abridged", Text: merged.abridged},
+		{Name: "release-date", Text: merged.releaseDate},
 	} {
 		if field.Text != "" {
 			out.MediaFields = append(out.MediaFields, field)
@@ -309,6 +319,8 @@ type absMetadata struct {
 	SeriesSequence json.RawMessage `json:"seriesSequence"`
 	Genres         json.RawMessage `json:"genres"`
 	PublishedYear  json.RawMessage `json:"publishedYear"`
+	PublishedDate  json.RawMessage `json:"publishedDate"`
+	Abridged       json.RawMessage `json:"abridged"`
 	Publisher      string          `json:"publisher"`
 	Description    string          `json:"description"`
 	ISBN           string          `json:"isbn"`
@@ -330,11 +342,13 @@ func parseMetadataJSON(data []byte) (sidecarValues, error) {
 		subtitle:  jsonScalar(doc.Subtitle),
 		asin:      jsonScalar(doc.ASIN),
 		language:  jsonScalar(doc.Language),
-		year:      sidecarYear(jsonScalar(doc.PublishedYear)),
+		abridged:  sidecarAbridged(firstNonEmpty(jsonScalar(doc.Abridged), string(doc.Abridged))),
 		authors:   names(jsonEntries(doc.Authors)),
 		narrators: names(jsonEntries(doc.Narrators)),
 		genres:    names(jsonEntries(doc.Genres)),
 	}
+	values.addDate(jsonScalar(doc.PublishedDate))
+	values.addDate(jsonScalar(doc.PublishedYear))
 	topSeq := jsonScalar(doc.SeriesSequence)
 	rawSeries := jsonEntries(doc.Series)
 	for i, entry := range rawSeries {
@@ -403,6 +417,33 @@ func jsonScalar(raw json.RawMessage) string {
 	return ""
 }
 
+func sidecarAbridged(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1", "yes", "abridged":
+		return "true"
+	case "false", "0", "no", "unabridged":
+		return "false"
+	}
+	return ""
+}
+
+func (v *sidecarValues) addDate(raw string) {
+	year := sidecarYear(raw)
+	if year == 0 || v.year != 0 && v.year != year {
+		return
+	}
+	v.year = year
+	if v.releaseDate != "" {
+		return
+	}
+	for _, layout := range []string{time.DateOnly, time.RFC3339} {
+		if date, err := time.Parse(layout, raw); err == nil {
+			v.releaseDate = date.Format(time.DateOnly)
+			return
+		}
+	}
+}
+
 func sidecarYear(raw string) int {
 	if m := reSidecarYear.FindStringSubmatch(raw); m != nil {
 		return atoi(m[1])
@@ -439,6 +480,8 @@ func parseOPF(data []byte) (sidecarValues, error) {
 		}
 		if start.Name.Local == "meta" {
 			switch strings.ToLower(xmlAttr(start, "name")) {
+			case "abridged":
+				values.abridged = firstNonEmpty(values.abridged, sidecarAbridged(xmlAttr(start, "content")))
 			case "calibre:subtitle":
 				values.subtitle = firstNonEmpty(values.subtitle, strings.TrimSpace(xmlAttr(start, "content")))
 			case "calibre:series":
@@ -478,9 +521,7 @@ func parseOPF(data []byte) (sidecarValues, error) {
 		case "language":
 			values.language = firstNonEmpty(values.language, text)
 		case "date":
-			if values.year == 0 {
-				values.year = sidecarYear(text)
-			}
+			values.addDate(text)
 		case "identifier":
 			scheme := strings.ToLower(xmlAttr(start, "scheme"))
 			if scheme == "asin" {

@@ -2,8 +2,6 @@ package audiobook
 
 import (
 	"encoding/json"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -38,7 +36,7 @@ func TestFileManagementConformance(t *testing.T) {
 					},
 				},
 			},
-			WantPath: "Brandon Sanderson/The Stormlight Archive/02.5 - Edgedancer (2016) (Read by Kate Reading)/Edgedancer - Part 01.m4b",
+			WantPath: "Brandon Sanderson/Series - The Stormlight Archive/02.5 - Brandon Sanderson - Edgedancer (2016) (Read by Kate Reading)/Edgedancer - Part 01.m4b",
 		},
 		{
 			Name:     "series-aware standalone book collapses series and part",
@@ -54,7 +52,7 @@ func TestFileManagementConformance(t *testing.T) {
 					RelationCreditedOn: {Title: "Andy Weir"},
 				},
 			},
-			WantPath: "Andy Weir/Project Hail Mary (2021) (Read by Ray Porter)/Project Hail Mary.m4b",
+			WantPath: "Andy Weir/Andy Weir - Project Hail Mary (2021) (Read by Ray Porter)/Project Hail Mary.m4b",
 		},
 		{
 			Name:     "series-aware missing author uses fallback",
@@ -77,7 +75,7 @@ func TestFileManagementConformance(t *testing.T) {
 					RelationCreditedOn: {Title: "Frank Herbert"},
 				},
 			},
-			WantPath: "Frank Herbert/Dune - Messiah (1969)/Dune - Messiah - Part 03.mp3",
+			WantPath: "Frank Herbert/Frank Herbert - Dune - Messiah (1969)/Dune - Messiah - Part 03.mp3",
 		},
 		{
 			Name:     "flat-author-title missing required title",
@@ -88,17 +86,14 @@ func TestFileManagementConformance(t *testing.T) {
 					RelationCreditedOn: {Title: "Frank Herbert"},
 				},
 			},
-			WantPath:            "Frank Herbert/.m4b",
+			WantPath:            "Frank Herbert/Frank Herbert -/.m4b",
 			WantMissingRequired: true,
 		},
 	})
 }
 
-func TestDefaultPresetUntaggedFolder(t *testing.T) {
+func TestPresetFreshScan(t *testing.T) {
 	for _, preset := range Bundle().FileManagement.Presets {
-		if !preset.Default {
-			continue
-		}
 		tmpl, err := filetemplate.Parse(preset.Template)
 		if err != nil {
 			t.Fatal(err)
@@ -108,36 +103,82 @@ func TestDefaultPresetUntaggedFolder(t *testing.T) {
 			MediaFields: map[string]string{"narrator": "Scott Brick"},
 			Relations:   map[string]filetemplate.RelationValue{RelationCreditedOn: {Title: "Frank Herbert"}},
 		}
-		path := tmpl.Render(ctx).Path
-		dir := filepath.Dir(path)
-		got := parseFolderName(filepath.Base(dir), "", filepath.Base(filepath.Dir(dir)))
-		if got.Title != ctx.Title || got.Year != 1969 || !slices.Equal(got.Narrators, []string{"Scott Brick"}) {
-			t.Fatalf("parsed %q as %+v", path, got)
+		check := func(year, part int, series, sequence string) {
+			t.Helper()
+			path := tmpl.Render(ctx).Path
+			got, ok := New().Parse(path, sdk.ParseProbe{})
+			position, _ := normaliseSequence(got.Sequence)
+			if !ok || got.Title != ctx.Title || got.Year != year || got.Index != part || position != sequence {
+				t.Errorf("fresh parse of %q: %+v", path, got)
+			}
+			relations := MapHydration(nil, path).Relations
+			assertCredit(t, relations, KindPerson, ctx.Relations[RelationCreditedOn].Title, AttributeRole, RoleAuthor)
+			if preset.Default {
+				assertCredit(t, relations, KindPerson, ctx.MediaFields["narrator"], AttributeRole, RoleNarrator)
+			}
+			if series != "" {
+				assertCredit(t, relations, KindSeries, series, AttributeSequence, sequence)
+			}
 		}
-		return
+		check(1969, 0, "", "")
+		if preset.Default {
+			ctx.Title, ctx.Year, ctx.PartOrdinal = "Edgedancer", "2016", "1"
+			ctx.MediaFields["narrator"] = "Kate Reading"
+			ctx.Relations[RelationCreditedOn] = filetemplate.RelationValue{Title: "Brandon Sanderson"}
+			for _, sequence := range []string{"2.5", ""} {
+				const series = "The Stormlight Archive"
+				ctx.Relations[RelationContainsBook] = filetemplate.RelationValue{
+					Title: series, Attrs: map[string]string{AttributeSequence: sequence},
+				}
+				check(2016, 1, series, sequence)
+			}
+		}
 	}
-	t.Fatal("missing default preset")
 }
 
-func TestSidecarWritebackTextFields(t *testing.T) {
-	fields := map[string]string{"subtitle": "The Second Book", "asin": "B012345678", "language": "en"}
+func assertCredit(t *testing.T, relations []HydrationRelation, kind, title, attribute, value string) {
+	t.Helper()
+	for _, r := range relations {
+		if r.From.Kind == kind && r.From.Title == title && r.Attributes[attribute] == value {
+			return
+		}
+	}
+	t.Errorf("missing %s %q %s=%q in %+v", kind, title, attribute, value, relations)
+}
+
+func TestSidecarWritebackFreshScan(t *testing.T) {
+	fields := map[string]string{
+		"subtitle": "The Second Book", "asin": "B012345678", "language": "en",
+		"publisher": "Tor", "isbn": "9780765311788", "narrator": "Kate Reading",
+		"abridged": "false", "release-date": "2016-11-22",
+	}
+	sources := map[string]string{
+		"title": "Edgedancer", "rel.credited-on.title": "Brandon Sanderson",
+		"rel.contains-book.title": "The Stormlight Archive", "rel.contains-book@attr.sequence": "2.5",
+	}
+	for key, value := range fields {
+		sources["media."+key] = value
+	}
 	doc := make(map[string]string)
 	var opf strings.Builder
 	opf.WriteString(`<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">`)
 	for _, mapping := range Bundle().FileManagement.TagWriteback.FieldMappings {
-		name, media := strings.CutPrefix(mapping.Source, "media.")
-		value, ok := fields[name]
-		if !media || !ok {
-			continue
+		value, ok := sources[mapping.Source]
+		if !ok || !mapping.Writable {
+			t.Fatalf("unexpected writeback mapping %+v", mapping)
 		}
 		doc[mapping.FormatKeys["json-sidecar"]] = value
 		switch key := mapping.FormatKeys["opf-sidecar"]; key {
-		case "calibre:subtitle":
+		case "calibre:subtitle", "calibre:series", "calibre:series_index":
 			opf.WriteString(`<meta name="` + key + `" content="` + value + `"/>`)
-		case "dc:identifier[ASIN]":
-			opf.WriteString(`<dc:identifier opf:scheme="ASIN">` + value + `</dc:identifier>`)
-		case "dc:language":
-			opf.WriteString(`<dc:language>` + value + `</dc:language>`)
+		case "meta[abridged]":
+			opf.WriteString(`<meta name="abridged" content="` + value + `"/>`)
+		case "dc:identifier[ASIN]", "dc:identifier[ISBN]":
+			opf.WriteString(`<dc:identifier opf:scheme="` + key[len("dc:identifier["):len(key)-1] + `">` + value + `</dc:identifier>`)
+		case "dc:creator[aut]", "dc:creator[nrt]":
+			opf.WriteString(`<dc:creator opf:role="` + key[len("dc:creator["):len(key)-1] + `">` + value + `</dc:creator>`)
+		case "dc:language", "dc:title", "dc:date", "dc:publisher":
+			opf.WriteString(`<` + key + `>` + value + `</` + key + `>`)
 		default:
 			t.Fatalf("unexpected OPF key %q", key)
 		}
@@ -149,6 +190,12 @@ func TestSidecarWritebackTextFields(t *testing.T) {
 	}
 	for file, body := range map[string]string{sidecarMetadataJSON: string(data), sidecarMetadataOPF: opf.String()} {
 		got := LocalSidecar(writeSidecarFiles(t, map[string]string{file: body}))
+		if got.Unreadable || got.Title != "Edgedancer" || got.Year != 2016 {
+			t.Errorf("%s: %+v", file, got)
+		}
+		assertCredit(t, got.Relations, KindPerson, "Brandon Sanderson", AttributeRole, RoleAuthor)
+		assertCredit(t, got.Relations, KindPerson, "Kate Reading", AttributeRole, RoleNarrator)
+		assertCredit(t, got.Relations, KindSeries, "The Stormlight Archive", AttributeSequence, "2.5")
 		for name, want := range fields {
 			if value := sidecarField(t, got, name); value != want {
 				t.Errorf("%s %s = %q, want %q", file, name, value, want)
@@ -162,6 +209,24 @@ func TestSidecarWritebackTextFields(t *testing.T) {
 	for name, want := range map[string]string{"subtitle": "Revised", "asin": "B098765432", "language": "en"} {
 		if value := sidecarField(t, got, name); value != want {
 			t.Errorf("merged %s = %q, want %q", name, value, want)
+		}
+	}
+}
+
+func TestSidecarFlagAndDatePrecedence(t *testing.T) {
+	const opf = `<package><metadata><meta name="abridged" content="yes"/><date>2016-11-22T00:00:00Z</date></metadata></package>`
+	for _, tc := range []struct {
+		raw, flag, date string
+		year            int
+	}{
+		{`{"abridged":false,"publishedYear":2016}`, "false", "2016-11-22", 2016},
+		{`{"abridged":true,"publishedDate":"2017-01-02","publishedYear":2016}`, "true", "2017-01-02", 2017},
+		{`{"abridged":"unknown","publishedYear":"2018-02-29"}`, "true", "", 2018},
+		{`{"abridged":0,"publishedYear":"2012-02-29"}`, "false", "2012-02-29", 2012},
+	} {
+		got := LocalSidecar(writeSidecarFiles(t, map[string]string{sidecarMetadataJSON: tc.raw, sidecarMetadataOPF: opf}))
+		if got.Year != tc.year || sidecarField(t, got, "abridged") != tc.flag || sidecarField(t, got, "release-date") != tc.date {
+			t.Errorf("%s: year=%d fields=%+v", tc.raw, got.Year, got.MediaFields)
 		}
 	}
 }

@@ -796,6 +796,8 @@ func cleanSeriesSegment(raw string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(raw, "_", " ")), " ")
 }
 
+const seriesFolderPrefix = "Series - "
+
 // seriesFromFolder reads the "Author/Series ##/Title/file" convention: the
 // segment above the book folder names the series and carries its position.
 // That is path's grandparent, or one level higher for a disc subfolder
@@ -805,6 +807,15 @@ func cleanSeriesSegment(raw string) string {
 func seriesFromFolder(path string) (name, sequence string) {
 	book, _ := bookDir(filepath.Dir(path))
 	segment := filepath.Base(filepath.Dir(book))
+	// The series-aware preset groups books under one marked folder and
+	// sorts them by the optional position at the start of each book folder.
+	if series, ok := strings.CutPrefix(segment, seriesFolderPrefix); ok && !reFolderSequenceSegment.MatchString(series) {
+		position, _, found := strings.Cut(filepath.Base(book), " - ")
+		if m := reFolderSequenceSegment.FindStringSubmatch(position); found && m != nil {
+			return strings.TrimSpace(series), m[1]
+		}
+		return strings.TrimSpace(series), ""
+	}
 	m := reSeriesFolder.FindStringSubmatch(cleanSeriesSegment(segment))
 	if m == nil {
 		return "", ""
@@ -849,7 +860,7 @@ func tagValue(tags map[string]string, keys ...string) string {
 
 func bookParentFolder(book, seq string) string {
 	parent := filepath.Base(filepath.Dir(book))
-	if seq != "" {
+	if seq != "" || strings.HasPrefix(parent, seriesFolderPrefix) {
 		if gp := filepath.Base(filepath.Dir(filepath.Dir(book))); gp != "" && gp != "." && gp != string(filepath.Separator) {
 			return gp
 		}
