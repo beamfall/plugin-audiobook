@@ -181,6 +181,9 @@ func TestPlotPunctuationIsNotAByline(t *testing.T) {
 	parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{"author": "Frank Herbert"}}
 	for _, summary := range []string{
 		"By day, Paul is haunted by visions.",
+		"By dawn the city burns. Narrated by Simon Vance.",
+		"By then she knew. Narrated by Simon Vance.",
+		"By day. Narrated by Simon Vance.",
 		"By night; the camp is surrounded by enemies.",
 		"By dawn, one thing is clear: Paul must leave.",
 		"By noon. Arrakis: a world without rain.",
@@ -190,6 +193,17 @@ func TestPlotPunctuationIsNotAByline(t *testing.T) {
 		cand := sdk.Candidate{Title: parsed.Title, Summary: summary}
 		if got := scorer.Score(cand, parsed); got != 1 {
 			t.Errorf("%q: score %v, want 1", summary, got)
+		}
+	}
+}
+
+func TestLowercaseBylineKeepsAuthorConflict(t *testing.T) {
+	scorer := audiobook.NewScorer()
+	parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{"author": "Frank Herbert"}}
+	for _, name := range []string{"bell hooks", "adrienne maree brown", "e. e. cummings"} {
+		cand := sdk.Candidate{Title: parsed.Title, Summary: "By " + name + ". Narrated by Jane Smith."}
+		if got := scorer.Score(cand, parsed); got >= audiobook.AutoApplyThreshold {
+			t.Errorf("%q: score %v, want below %v", name, got, audiobook.AutoApplyThreshold)
 		}
 	}
 }
