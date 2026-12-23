@@ -178,6 +178,21 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 					MultiValue: "first",
 					Writable:   true,
 				},
+				// Hydration reads these before the player tags below, so an
+				// edit has to replace them too. They come first so the player
+				// tags win a tag readback.
+				{
+					Source:     "media.author",
+					FormatKeys: map[string]string{"id3v2": "TPE2", "vorbis": "ALBUMARTIST", "mp4": "aART"},
+					MultiValue: "join-semicolon",
+					Writable:   true,
+				},
+				{
+					Source:     "media.narrator",
+					FormatKeys: map[string]string{"id3v2": "TXXX:NARRATOR", "vorbis": "NARRATOR", "mp4": "----:com.apple.iTunes:NARRATOR"},
+					MultiValue: "join-semicolon",
+					Writable:   true,
+				},
 				{
 					Source: "media.author",
 					FormatKeys: map[string]string{

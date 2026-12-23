@@ -653,6 +653,9 @@ func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.Parse
 	if language := tagValue(probe.Tags, "language", "tlan", "----:com.apple.itunes:language"); language != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "language", Text: language})
 	}
+	if publisher := tagValue(probe.Tags, "publisher", "tpub", "----:com.apple.itunes:publisher"); publisher != "" {
+		fields = append(fields, sdk.ParsedTextField{Name: "publisher", Text: publisher})
+	}
 	return fields
 }
 

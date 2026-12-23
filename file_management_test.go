@@ -205,6 +205,9 @@ func TestSidecarWritebackFreshScan(t *testing.T) {
 		if !ok || !mapping.Writable {
 			t.Fatalf("unexpected writeback mapping %+v", mapping)
 		}
+		if mapping.FormatKeys["json-sidecar"] == "" {
+			continue // an embedded-only alias of a mapping that has sidecar keys
+		}
 		doc[mapping.FormatKeys["json-sidecar"]] = value
 		switch key := mapping.FormatKeys["opf-sidecar"]; key {
 		case "calibre:subtitle", "calibre:series", "calibre:series_index":
