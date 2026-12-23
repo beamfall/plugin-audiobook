@@ -285,10 +285,13 @@ func (p *Parser) ParseWithContext(path string, probe sdk.ParseProbe, context sdk
 		} else {
 			stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 			leafFolder := filepath.Base(dir)
-			// A lone file whose stem matches its book folder (e.g. "1984/1984.m4b")
-			// is a single-file book, not part N of a multi-part book, so keep
-			// grouping and index stable whether or not tags are present.
-			if effectiveDisc(0, stem, probe.Tags) == 0 &&
+			// Single counts only direct files. Keep explicit tracks for books
+			// spanning subfolders, except a tag echoing the numeric title
+			// itself ("1984/1984.m4b" with track=1984) without a track total.
+			track, total := trackTag(probe.Tags)
+			echoesTitle := reDigitsOnly.MatchString(stem) && track == stem && total == ""
+			if (!validTrack(atoi(track), 0) || echoesTitle) &&
+				effectiveDisc(0, stem, probe.Tags) == 0 &&
 				strings.EqualFold(cleanName(stem), cleanName(leafFolder)) &&
 				!reFilenameDiscTrack.MatchString(stem) &&
 				!reTrailingPartOrdinal.MatchString(stem) &&
@@ -675,8 +678,14 @@ func scoringHints(folder folderName, tags map[string]string) map[string]string {
 			delete(hints, key)
 		}
 	}
-	add("asin", firstNonEmpty(tagValue(tags, "asin", "audible_asin", "----:com.apple.itunes:asin"), folder.ASIN))
-	add("isbn", firstNonEmpty(tagValue(tags, "isbn"), folder.ISBN))
+	asin := firstNonEmpty(tagValue(tags, "asin", "audible_asin", "----:com.apple.itunes:asin"), folder.ASIN)
+	if reFolderASIN.MatchString(strings.ToUpper(asin)) {
+		add("asin", asin)
+	}
+	isbn := firstNonEmpty(tagValue(tags, "isbn"), folder.ISBN)
+	if normalizedISBN(isbn) != "" {
+		add("isbn", isbn)
+	}
 	add("author", tagValue(tags, "album_artist", "artist", "author"))
 	add("narrator", tagValue(tags, "narrator", "composer"))
 	if len(hints) == 0 {

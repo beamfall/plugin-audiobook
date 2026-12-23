@@ -100,23 +100,30 @@ func hasExactIdentifierMatch(candidate sdk.Candidate, parsed sdk.ParsedMedia) bo
 	if len(parsed.Hints) == 0 {
 		return false
 	}
-	isbn := normalizeIdentifier(parsed.Hints["isbn"])
-	asin := normalizeIdentifier(parsed.Hints["asin"])
+	isbn := normalizedISBN(parsed.Hints["isbn"])
+	asin := strings.ToUpper(strings.TrimSpace(parsed.Hints["asin"]))
+	if !reFolderASIN.MatchString(asin) {
+		asin = ""
+	}
 	if isbn == "" && asin == "" {
 		return false
 	}
-	if candID := normalizeCandidateID(candidate.ID); candID != "" {
-		if (isbn != "" && candID == isbn) || (asin != "" && candID == asin) {
-			return true
+	matches := func(raw string) bool {
+		s := strings.ToUpper(strings.TrimSpace(raw))
+		switch {
+		case strings.HasPrefix(s, "ISBN:") || strings.HasPrefix(s, "ISBN-"):
+			return isbn != "" && compactISBN(s[5:]) == isbn
+		case strings.HasPrefix(s, "ASIN:") || strings.HasPrefix(s, "ASIN-"):
+			return asin != "" && strings.TrimSpace(s[5:]) == asin
 		}
+		return (asin != "" && s == asin) || (isbn != "" && compactISBN(s) == isbn)
+	}
+	if matches(candidate.ID) {
+		return true
 	}
 	if candidate.Summary != "" {
 		for _, tok := range strings.Fields(candidate.Summary) {
-			normTok := normalizeIdentifier(strings.Trim(tok, ".,;:()[]{}<>\"'"))
-			if normTok == "" {
-				continue
-			}
-			if (isbn != "" && normTok == isbn) || (asin != "" && normTok == asin) {
+			if matches(strings.Trim(tok, ".,;:()[]{}<>\"'")) {
 				return true
 			}
 		}
@@ -124,27 +131,38 @@ func hasExactIdentifierMatch(candidate sdk.Candidate, parsed sdk.ParsedMedia) bo
 	return false
 }
 
-func normalizeCandidateID(id string) string {
-	s := strings.TrimSpace(id)
-	lower := strings.ToLower(s)
-	for _, prefix := range []string{"isbn:", "asin:", "isbn-", "asin-"} {
-		if strings.HasPrefix(lower, prefix) {
-			s = s[len(prefix):]
-			break
-		}
-	}
-	return normalizeIdentifier(s)
+func compactISBN(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "-", ""), " ", "")
 }
 
-func normalizeIdentifier(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range strings.TrimSpace(s) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(unicode.ToUpper(r))
+// An identifier overrides even a completely different title. Check both the
+// ISBN shape and its check digit before allowing that override.
+func normalizedISBN(raw string) string {
+	s := compactISBN(strings.ToUpper(strings.TrimSpace(raw)))
+	if !reFolderISBN.MatchString(s) || s == "0000000000" {
+		return ""
+	}
+	sum := 0
+	if len(s) == 10 {
+		for i, r := range s {
+			digit := int(r - '0')
+			if r == 'X' {
+				digit = 10
+			}
+			sum += (10 - i) * digit
+		}
+		if sum%11 == 0 {
+			return s
+		}
+	} else {
+		for i, r := range s {
+			sum += (1 + 2*(i%2)) * int(r-'0')
+		}
+		if sum%10 == 0 {
+			return s
 		}
 	}
-	return b.String()
+	return ""
 }
 
 func noCorroborationScore(title float64) float64 {
@@ -172,9 +190,10 @@ func titleScore(parsedTitle, candTitle string) float64 {
 var (
 	// A bare "By" can start a plot sentence. Only treat it as a byline
 	// when followed by a narrator credit.
-	authorCredit   = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:author:|written by)\s+([^\n;]+)`)
+	authorCredit   = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:author:|written by)\s+([^\n]+)`)
 	pairedByline   = regexp.MustCompile(`(?im)^\s*by\s+(.+?)[.;]\s*(?:narrator:|narrated by|read by)\s+`)
-	narratorCredit = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:narrator:|narrated by|read by)\s+([^\n;]+)`)
+	narratorCredit = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:narrator:|narrated by|read by)\s+([^\n]+)`)
+	nextCredit     = regexp.MustCompile(`(?i)[.;]\s*(?:author:|written by|narrator:|narrated by|read by)\s+`)
 )
 
 // Candidate has no structured credits. Only a labelled credit can conflict;
@@ -185,7 +204,13 @@ func creditScore(person, summary, title string, labels ...*regexp.Regexp) (float
 	}
 	for _, label := range labels {
 		if match := label.FindStringSubmatch(summary); match != nil {
-			return personMentionScore(person, match[1]), true
+			// A semicolon can separate people within a role. Stop only
+			// when a new labelled credit begins.
+			names := match[1]
+			if loc := nextCredit.FindStringIndex(names); loc != nil {
+				names = names[:loc[0]]
+			}
+			return personMentionScore(person, names), true
 		}
 	}
 	if personMentionScore(person, summary) == 1 || personMentionScore(person, title) == 1 {

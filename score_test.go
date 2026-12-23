@@ -149,6 +149,58 @@ func TestParsedScoringHints(t *testing.T) {
 	}
 }
 
+func TestCreditLists(t *testing.T) {
+	scorer := audiobook.NewScorer()
+	const authors = "Brian Christian; Tom Griffiths"
+	const narrators = "Alice Smith; Ben Jones"
+	for _, tc := range []struct{ role, names, summary string }{
+		{"author", authors, "Author: " + authors},
+		{"narrator", narrators, "Narrated by " + narrators},
+		{"author", authors, "Written by " + authors + "; Narrator: " + narrators},
+		{"narrator", narrators, "By " + authors + ". Read by " + narrators},
+	} {
+		parsed := sdk.ParsedMedia{Title: "Algorithms to Live By", Hints: map[string]string{tc.role: tc.names}}
+		cand := sdk.Candidate{Title: parsed.Title + " Deluxe", Summary: tc.summary}
+		got := scorer.Score(cand, parsed)
+		cand.Summary = strings.ReplaceAll(tc.summary, "; ", ", ")
+		if want := scorer.Score(cand, parsed); got != want || got < audiobook.AutoApplyThreshold {
+			t.Errorf("%q: score %v, want %v", tc.summary, got, want)
+		}
+	}
+	parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{"author": authors}}
+	cand := sdk.Candidate{Title: "Dune", Summary: "Author: Other Writer; Narrator: " + authors}
+	if got := scorer.Score(cand, parsed); got >= audiobook.AutoApplyThreshold {
+		t.Errorf("narrator credited as author: %v", got)
+	}
+}
+
+func TestIdentifierOverrides(t *testing.T) {
+	file, ok := audiobook.New().Parse("/lib/Dune/book.m4b", sdk.ParseProbe{Tags: map[string]string{
+		"isbn": "unknown", "asin": "adventures", "artist": "Frank Herbert",
+	}})
+	if !ok || file.Hints["isbn"] != "" || file.Hints["asin"] != "" || file.Hints["author"] != "Frank Herbert" {
+		t.Fatalf("malformed identifiers should be omitted independently: %+v", file)
+	}
+	for _, tc := range []struct {
+		key, value string
+		want       float64
+	}{
+		{"isbn", "unknown", 0}, {"asin", "adventures", 0}, {"asin", "B0INVALID!", 0},
+		{"isbn", "0000000000", 0}, {"isbn", "9780441172718", 0}, {"isbn", "1234567890123", 0},
+		{"isbn", "0-8044-2957-X", 0.85}, {"isbn", "9780441172719", 0.85}, {"asin", "b002v1of70", 0.85},
+	} {
+		parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{tc.key: tc.value}}
+		for _, cand := range []sdk.Candidate{
+			{Title: "Other", Summary: "The " + tc.value + "."},
+			{Title: "Other", ID: tc.key + ":" + tc.value},
+		} {
+			if got := audiobook.NewScorer().Score(cand, parsed); got != tc.want {
+				t.Errorf("%s=%s candidate=%+v score=%v, want %v", tc.key, tc.value, cand, got, tc.want)
+			}
+		}
+	}
+}
+
 func TestScorerAudiobookSignals(t *testing.T) {
 	scorer := audiobook.NewScorer()
 

@@ -741,6 +741,8 @@ func TestDelegatedPartGrouping(t *testing.T) {
 		{"/lib/Flea/01.mp3", "/lib/Flea", map[string]string{"album_artist": "Flea"}, multi, 1},
 		{"/lib/Flea/02.mp3", "/lib/Flea", map[string]string{"artist": "Flea", "album": "02"}, multi, 2},
 		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"disc": "1", "track": "1"}, single, 10001},
+		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"track": "1"}, single, 1},
+		{"/lib/Author/1984/1984.m4b", "/lib/Author/1984", map[string]string{"tracknumber": "1/2"}, single, 1},
 		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"album": "Novel (Disc 1)"}, single, 10000},
 		{"/lib/Author/Novel/Disc 2/01.mp3", "/lib/Author/Novel", nil, single, 20000},
 	} {
