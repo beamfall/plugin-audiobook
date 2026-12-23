@@ -184,6 +184,9 @@ func TestPlotPunctuationIsNotAByline(t *testing.T) {
 		"By dawn the city burns. Narrated by Simon Vance.",
 		"By then she knew. Narrated by Simon Vance.",
 		"By day. Narrated by Simon Vance.",
+		"By himself. Narrated by Simon Vance.",
+		"By sunrise Paul flees. Narrated by Simon Vance.",
+		"By night, one man hunts. Narrated by Simon Vance.",
 		"By night; the camp is surrounded by enemies.",
 		"By dawn, one thing is clear: Paul must leave.",
 		"By noon. Arrakis: a world without rain.",
@@ -200,10 +203,14 @@ func TestPlotPunctuationIsNotAByline(t *testing.T) {
 func TestLowercaseBylineKeepsAuthorConflict(t *testing.T) {
 	scorer := audiobook.NewScorer()
 	parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{"author": "Frank Herbert"}}
-	for _, name := range []string{"bell hooks", "adrienne maree brown", "e. e. cummings"} {
-		cand := sdk.Candidate{Title: parsed.Title, Summary: "By " + name + ". Narrated by Jane Smith."}
+	for _, byline := range []string{
+		"By bell hooks.", "By adrienne maree brown.", "By e. e. cummings.", "By bell hooks,",
+		"By bell hooks and amalia mesa-bains.", "By bell hooks; adrienne maree brown.",
+		"By sapphire.", "By bell hooks and Cornel West.",
+	} {
+		cand := sdk.Candidate{Title: parsed.Title, Summary: byline + " Narrated by Jane Smith."}
 		if got := scorer.Score(cand, parsed); got >= audiobook.AutoApplyThreshold {
-			t.Errorf("%q: score %v, want below %v", name, got, audiobook.AutoApplyThreshold)
+			t.Errorf("%q: score %v, want below %v", byline, got, audiobook.AutoApplyThreshold)
 		}
 	}
 }

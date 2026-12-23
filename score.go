@@ -61,7 +61,7 @@ func (Scorer) Score(candidate sdk.Candidate, parsed sdk.ParsedMedia) float64 {
 	weightedSum := titleWeight * title
 	corroborated := false
 
-	if score, available := creditScore(parsed.Hints["author"], candidate.Summary, candidate.Title, pairedByline, lowerByline, authorCredit); available {
+	if score, available := creditScore(parsed.Hints["author"], candidate.Summary, candidate.Title, pairedByline, authorCredit); available {
 		totalWeight += authorWeight
 		weightedSum += authorWeight * score
 		corroborated = true
@@ -197,18 +197,19 @@ const (
 		`produc(?:ed|er|tion)|direct(?:ed|or|ion)|perform(?:ed|er|ance)|compos(?:ed|er)|music|` +
 		`sound[ \t]+design(?:ed|er)?|cover[ \t]+(?:art|design))(?:[ \t]*:|[ \t]+by\b)`
 	personName = `\p{Lu}[\p{L}.'’-]*(?:[ \t]+(?:\p{Lu}[\p{L}.'’-]*|and|&|de|van|von|le|la))*`
+	lowerName  = `\p{Ll}[\p{L}.'’-]*(?:[ \t]+\p{Ll}[\p{L}.'’-]*){0,3}`
+	bylineName = `(?:` + personName + `|` + lowerName + `)`
 )
 
 var (
 	creditBoundary = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*` + contributionLabel)
 	authorCredit   = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*(?:authors?:[ \t]*|written by[ \t]+)([^\n]+)`)
 	narratorCredit = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*(?:narrators?:[ \t]*|(?:narrated|read) by[ \t]+)([^\n]+)`)
-	// A bare "By" can start a plot sentence. Only treat it as a byline when
-	// names are followed directly by another credit. Names written in lowercase
-	// need two to four words, none of which marks the text as prose.
-	pairedByline = regexp.MustCompile(`(?m)^[ \t]*[Bb][Yy][ \t]+(` + personName + `(?:[;,][ \t]*` + personName + `)*)[.;,|]\s*(?i:` + contributionLabel + `)`)
-	lowerByline  = regexp.MustCompile(`(?m)^[ \t]*[Bb]y[ \t]+(\p{Ll}[\p{L}.'’-]*(?:[ \t]+\p{Ll}[\p{L}.'’-]*){1,3})[.;|]\s*(?i:` + contributionLabel + `)`)
-	proseWords   = regexp.MustCompile(`\b(?:the|a|an|is|are|was|were|he|she|it|they|we|his|her|their|of|to|in|on|at|day|night|dawn|dusk|noon|morning|evening)\b`)
+	// A bare "By" can start a plot sentence. Only treat it as a byline when a
+	// list of names, each all capitalized or all lowercase, is followed directly
+	// by another credit and no lowercase word marks it as prose.
+	pairedByline = regexp.MustCompile(`(?m)^[ \t]*[Bb][Yy][ \t]+(` + bylineName + `(?:(?:[;,][ \t]*|[ \t]+(?:and|&)[ \t]+)` + bylineName + `)*)[.;,|]\s*(?i:` + contributionLabel + `)`)
+	proseWords   = regexp.MustCompile(`\b(?:the|a|an|is|are|was|were|he|she|it|they|we|his|her|their|himself|herself|of|to|in|on|at|then|now|far|day|night|dawn|dusk|noon|morning|evening)\b`)
 )
 
 // Candidate has no structured credits. Only a labelled credit can conflict;
@@ -218,7 +219,7 @@ func creditScore(person, summary, title string, labels ...*regexp.Regexp) (float
 		return 0, false
 	}
 	for _, label := range labels {
-		if match := label.FindStringSubmatch(summary); match != nil && (label != lowerByline || !proseWords.MatchString(match[1])) {
+		if match := label.FindStringSubmatch(summary); match != nil && (label != pairedByline || !proseWords.MatchString(match[1])) {
 			// A semicolon can separate people within a role. Stop only
 			// when a new labelled credit begins.
 			names := match[1]
