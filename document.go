@@ -306,7 +306,7 @@ func normalizePlainText(text string, limits DocumentLimits) ([]DocumentSection, 
 }
 
 func normalizeMarkdown(text string, limits DocumentLimits) ([]DocumentSection, error) {
-	text = suppressActiveHTML(text)
+	text = suppressActiveHTMLMarkdown(text)
 	sections := make([]DocumentSection, 0)
 	current := DocumentSection{}
 	var paragraph strings.Builder
@@ -511,6 +511,71 @@ func stripMarkdownBlockPrefix(line string) string {
 		return strings.TrimSpace(line[index+2:])
 	}
 	return line
+}
+
+// suppressActiveHTMLMarkdown strips active HTML tags outside fenced code
+// blocks so an unclosed <script> inside a code fence cannot swallow prose
+// outside the fence.
+func suppressActiveHTMLMarkdown(text string) string {
+	var out strings.Builder
+	var outside strings.Builder
+	inFence := false
+	fenceMarker := byte(0)
+	fenceWidth := 0
+	flushOutside := func() {
+		if outside.Len() > 0 {
+			out.WriteString(suppressActiveHTML(outside.String()))
+			outside.Reset()
+		}
+	}
+	for start := 0; start <= len(text); {
+		end := strings.IndexByte(text[start:], '\n')
+		hasNewline := end >= 0
+		var line string
+		if hasNewline {
+			end += start
+			line = text[start:end]
+		} else {
+			line = text[start:]
+		}
+		if marker, width, ok := markdownFence(strings.TrimSpace(line)); ok {
+			if !inFence {
+				flushOutside()
+				inFence, fenceMarker, fenceWidth = true, marker, width
+				out.WriteString(line)
+				if hasNewline {
+					out.WriteByte('\n')
+				}
+			} else if marker == fenceMarker && width >= fenceWidth {
+				inFence = false
+				out.WriteString(line)
+				if hasNewline {
+					out.WriteByte('\n')
+				}
+			} else {
+				out.WriteString(line)
+				if hasNewline {
+					out.WriteByte('\n')
+				}
+			}
+		} else if inFence {
+			out.WriteString(line)
+			if hasNewline {
+				out.WriteByte('\n')
+			}
+		} else {
+			outside.WriteString(line)
+			if hasNewline {
+				outside.WriteByte('\n')
+			}
+		}
+		if !hasNewline {
+			break
+		}
+		start = end + 1
+	}
+	flushOutside()
+	return out.String()
 }
 
 // suppressActiveHTML removes active-element tags and their contents before

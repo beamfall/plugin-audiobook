@@ -286,7 +286,8 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 
 var (
 	reSidecarYear      = regexp.MustCompile(`^\s*(\d{4})`)
-	reSidecarSeries    = regexp.MustCompile(`^(.*?)\s*#\s*([^#]*)$`)
+	reSidecarSeries    = regexp.MustCompile(`^(.*?)\s*#\s*(\d[^#]*)$`)
+	reSidecarBlockTag  = regexp.MustCompile(`(?i)</?(?:p|div|li|br|h[1-6]|tr|blockquote)\b[^>]*>`)
 	reSidecarHTMLTag   = regexp.MustCompile(`<[^>]*>`)
 	reSidecarISBNValue = regexp.MustCompile(`(?i)^(?:urn:)?isbn:?\s*`)
 )
@@ -392,9 +393,13 @@ func sidecarYear(raw string) int {
 	return 0
 }
 
-// cleanSidecarHTML drops markup from a description and decodes entities.
+// cleanSidecarHTML drops markup from a description, preserves block spacing,
+// and decodes entities.
 func cleanSidecarHTML(raw string) string {
-	return strings.TrimSpace(html.UnescapeString(reSidecarHTMLTag.ReplaceAllString(raw, "")))
+	unescaped := html.UnescapeString(raw)
+	spaced := reSidecarBlockTag.ReplaceAllString(unescaped, " ")
+	stripped := reSidecarHTMLTag.ReplaceAllString(spaced, "")
+	return strings.Join(strings.Fields(stripped), " ")
 }
 
 // parseOPF reads an OPF package's Dublin Core metadata the way
@@ -432,12 +437,12 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			continue
 		}
 		var element struct {
-			Text string `xml:",chardata"`
+			Text string `xml:",innerxml"`
 		}
 		if err := decoder.DecodeElement(&element, &start); err != nil {
 			return sidecarValues{}, err
 		}
-		text := strings.TrimSpace(element.Text)
+		text := strings.TrimSpace(html.UnescapeString(element.Text))
 		if text == "" {
 			continue
 		}
@@ -452,7 +457,7 @@ func parseOPF(data []byte) (sidecarValues, error) {
 				values.narrators = append(values.narrators, text)
 			}
 		case "description":
-			values.summary = firstNonEmpty(values.summary, cleanSidecarHTML(text))
+			values.summary = firstNonEmpty(values.summary, cleanSidecarHTML(element.Text))
 		case "publisher":
 			values.publisher = firstNonEmpty(values.publisher, text)
 		case "date":

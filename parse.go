@@ -362,10 +362,18 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 
 	albumTitles := map[string]string{}
 	firstAlbumKey := ""
+	albumAbridged := ""
 	for _, path := range paths {
 		rawAlbum := strings.TrimSpace(tagValue(probes[path].Tags, "album"))
 		if rawAlbum == "" {
 			continue
+		}
+		if ed := albumAbridgement(rawAlbum); ed != "" {
+			if albumAbridged == "" {
+				albumAbridged = ed
+			} else if albumAbridged != ed {
+				return nil, RefusalConflictingAlbumTags, true
+			}
 		}
 		cleaned := cleanAlbumTitle(rawAlbum, dirAuthor, parentFolder)
 		if cleaned == "" {
@@ -451,7 +459,7 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		switch {
 		case hasFnDisc:
 			fnOrd, fnHas = fnDiscOrd, true
-		case reLeadingOrdinal.MatchString(stem):
+		case !reLeadingDiscOnly.MatchString(stem) && reLeadingOrdinal.MatchString(stem):
 			m := reLeadingOrdinal.FindStringSubmatch(stem)
 			fnOrd, fnHas = atoi(m[1]), true
 		case reTrailingPartOrdinal.MatchString(stem):
@@ -530,6 +538,17 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		return strings.Compare(a.path, b.path)
 	})
 
+	dirTags := mergedDirectoryTags(paths, probes)
+	folder := folderEvidence(paths[0], dirTags)
+	if seq == "" {
+		seq = folder.Sequence
+	}
+	year := tagYear(dirTags)
+	if year == 0 {
+		year = folder.Year
+	}
+	hints := folderHints(folder, dirTags)
+
 	groupKey := filepath.Clean(book)
 	out := make(map[string]sdk.ParsedMedia, len(entries))
 	for i, e := range entries {
@@ -541,8 +560,10 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 			Class:     ClassAudiobook,
 			Title:     title,
 			Sequence:  seq,
+			Year:      year,
 			Index:     idx,
 			PartGroup: groupKey,
+			Hints:     hints,
 		}
 	}
 	return out, "", true
@@ -599,7 +620,7 @@ func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.Parse
 	if isbn := firstNonEmpty(tagValue(probe.Tags, "isbn"), folder.ISBN); isbn != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "isbn", Text: isbn})
 	}
-	if asin := tagValue(probe.Tags, "asin", "audible_asin", "----:com.apple.itunes:asin"); asin != "" {
+	if asin := tagValue(probe.Tags, asinTagKeys...); asin != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "asin", Text: asin})
 	}
 	if subtitle := tagValue(probe.Tags, "subtitle", "tit3", "----:com.apple.itunes:subtitle"); subtitle != "" {
@@ -620,6 +641,34 @@ func tagYear(tags map[string]string) int {
 	return 0
 }
 
+var asinTagKeys = []string{"asin", "audible_asin", "----:com.apple.itunes:asin"}
+
+var reAlbumAbridged = regexp.MustCompile(`(?i)(?:[\(\[\{]|[-–—])\s*(unabridged|abridged)\b`)
+
+func albumAbridgement(raw string) string {
+	if m := reAlbumAbridged.FindStringSubmatch(raw); m != nil {
+		return strings.ToLower(m[1])
+	}
+	return ""
+}
+
+func mergedDirectoryTags(paths []string, probes map[string]sdk.ParseProbe) map[string]string {
+	merged := map[string]string{}
+	for _, path := range paths {
+		for k, v := range probes[path].Tags {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				continue
+			}
+			lk := strings.ToLower(k)
+			if _, exists := merged[lk]; !exists {
+				merged[lk] = v
+			}
+		}
+	}
+	return merged
+}
+
 // folderHints carries the folder's ASIN and ISBN as identification search
 // hints, each only when no embedded tag names one: core lets a parser hint
 // win over a tag, so the folder must defer here.
@@ -634,7 +683,7 @@ func folderHints(folder folderName, tags map[string]string) map[string]string {
 		}
 		hints[key] = value
 	}
-	add("asin", folder.ASIN, "asin", "audible_asin")
+	add("asin", folder.ASIN, asinTagKeys...)
 	add("isbn", folder.ISBN, "isbn")
 	return hints
 }

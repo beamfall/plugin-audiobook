@@ -335,3 +335,23 @@ func TestParsePeopleNormalisesLastFirstAndInitials(t *testing.T) {
 		t.Errorf("suffix kept: %+v", got)
 	}
 }
+
+func TestCreditsKeepsSelfNarratingCoAuthorAndSplitsMononymAfterFullName(t *testing.T) {
+	got := MapHydration(map[string]string{
+		"album_artist": "Alice Smith, Bob Jones",
+		"author":       "Alice Smith, Bob Jones",
+		"composer":     "Alice Smith",
+	}, flatPath)
+	want := []HydrationRelation{
+		person("Alice Smith", "author, narrator", 0),
+		person("Bob Jones", RoleAuthor, 1),
+	}
+	if !reflect.DeepEqual(got.Relations, want) {
+		t.Fatalf("self-narrating co-author relations =\n  %+v\nwant\n  %+v", got.Relations, want)
+	}
+
+	people := parsePeople("Neil Gaiman, Plato", RoleAuthor)
+	if len(people) != 2 || people[0].name != "Neil Gaiman" || people[1].name != "Plato" {
+		t.Fatalf("parsePeople(\"Neil Gaiman, Plato\") = %+v, want [Neil Gaiman, Plato]", people)
+	}
+}

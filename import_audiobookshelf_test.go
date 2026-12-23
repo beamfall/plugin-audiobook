@@ -305,3 +305,10 @@ func TestAudiobookshelfImporterStreamingCancellationAndCheckpoint(t *testing.T) 
 		WantItems:      wantItems,
 	}})
 }
+
+func TestOpenAudiobookshelfImportRejectsNonRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := openAudiobookshelfImport(dir); err == nil {
+		t.Fatal("openAudiobookshelfImport(dir) succeeded, want non-regular file error")
+	}
+}

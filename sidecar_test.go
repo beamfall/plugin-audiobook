@@ -181,3 +181,35 @@ func TestSidecarOwnedRelationsAndBundleField(t *testing.T) {
 	}
 	t.Fatalf("bundle does not declare text Media field %q", SidecarSignatureField)
 }
+
+func TestSidecarOPFInnerXMLSpacingAndDigitGatedSeries(t *testing.T) {
+	dir := t.TempDir()
+	opf := `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>OPF &amp; Friends</dc:title>
+    <dc:description><p>First paragraph.</p><p>Second paragraph.</p></dc:description>
+  </metadata>
+</package>`
+	metaJSON := `{"series":["C# Programming","Mistborn #2"]}`
+	if err := os.WriteFile(filepath.Join(dir, "metadata.opf"), []byte(opf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(metaJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := LocalSidecar(filepath.Join(dir, "01.m4b"))
+	if got.Summary != "First paragraph. Second paragraph." {
+		t.Fatalf("Summary = %q, want %q", got.Summary, "First paragraph. Second paragraph.")
+	}
+	var series []HydrationRelation
+	for _, rel := range got.Relations {
+		if rel.Name == RelationContainsBook {
+			series = append(series, rel)
+		}
+	}
+	if len(series) != 2 || series[0].From.Title != "C# Programming" || series[0].Attributes[AttributeSequence] != "" ||
+		series[1].From.Title != "Mistborn" || series[1].Attributes[AttributeSequence] != "2" {
+		t.Fatalf("series relations = %+v", series)
+	}
+}

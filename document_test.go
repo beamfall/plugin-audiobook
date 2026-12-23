@@ -381,3 +381,21 @@ func BenchmarkNormalizeDocumentMarkdownUnmatchedDelimiters(b *testing.B) {
 		}
 	}
 }
+
+func TestNormalizeDocumentMarkdownCodeFenceBeforeScriptStrip(t *testing.T) {
+	source := "```html\n<script>\n```\n\nProse after fence.\n"
+	doc, err := NormalizeDocument(DocumentFormatMarkdown, []byte(source), "Book", DocumentLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	for _, sec := range doc.Sections {
+		for _, p := range sec.Paragraphs {
+			all.WriteString(p.Text)
+			all.WriteByte('\n')
+		}
+	}
+	if !strings.Contains(all.String(), "Prose after fence.") {
+		t.Fatalf("prose after fenced <script> was lost: %q", all.String())
+	}
+}

@@ -375,3 +375,42 @@ func TestCodexReviewEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestParseDirectoryPreservesFolderMetadataAndGuardsDiscStems(t *testing.T) {
+	parser := New()
+
+	dir := "/lib/Brandon Sanderson/The Way of Kings (2010) [Stormlight Archive, Book 1] [B003ZWFO7E]"
+	probes := map[string]sdk.ParseProbe{
+		dir + "/Disc 1.mp3": {HasAudio: true},
+		dir + "/Disc 2.mp3": {HasAudio: true},
+	}
+	order, results, reason, handled := orderedDirectoryNames(t, dir, probes, false)
+	if !handled || reason != "" {
+		t.Fatalf("handled=%v reason=%q", handled, reason)
+	}
+	if strings.Join(order, "|") != "Disc 1.mp3|Disc 2.mp3" {
+		t.Fatalf("order = %v", order)
+	}
+	got := results[dir+"/Disc 1.mp3"]
+	if got.Year != 2010 || got.Sequence != "1" || got.Hints["asin"] != "B003ZWFO7E" {
+		t.Fatalf("got = %+v, want Year=2010 Sequence=1 Hints[asin]=B003ZWFO7E", got)
+	}
+
+	// Conflicting edition abridgement in album tags must be refused.
+	_, conflictReason, conflictHandled := parser.ParseDirectory("/lib/Author/Dune", map[string]sdk.ParseProbe{
+		"/lib/Author/Dune/01.mp3": {HasAudio: true, Tags: map[string]string{"album": "Dune (Abridged)"}},
+		"/lib/Author/Dune/02.mp3": {HasAudio: true, Tags: map[string]string{"album": "Dune (Unabridged)"}},
+	}, false)
+	if !conflictHandled || conflictReason != RefusalConflictingAlbumTags {
+		t.Fatalf("abridgement conflict = (%q, %v), want (%q, true)", conflictReason, conflictHandled, RefusalConflictingAlbumTags)
+	}
+
+	// Shared ASIN alias list suppresses folder ASIN hint when ----:com.apple.itunes:asin tag is present.
+	parsed, ok := parser.Parse(dir+"/01.mp3", sdk.ParseProbe{
+		HasAudio: true,
+		Tags:     map[string]string{"----:com.apple.itunes:asin": "B000000001"},
+	})
+	if !ok || parsed.Hints["asin"] != "" {
+		t.Fatalf("folder ASIN hint was not suppressed by iTunes ASIN tag: %+v", parsed.Hints)
+	}
+}

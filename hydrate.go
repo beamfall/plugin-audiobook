@@ -275,7 +275,7 @@ func splitPersonCommas(chunk string) []string {
 		parts = append(parts, cleaned)
 	}
 	if len(parts) == 2 && !nonPersonPlaceholders[strings.ToLower(parts[0])] && !nonPersonPlaceholders[strings.ToLower(parts[1])] {
-		if len(strings.Fields(parts[0])) == 1 || len(strings.Fields(parts[1])) == 1 {
+		if len(strings.Fields(parts[0])) == 1 {
 			return []string{parts[0] + ", " + parts[1]}
 		}
 	}
@@ -396,10 +396,11 @@ func credits(tags map[string]string) []HydrationRelation {
 			authorEntries = tagAuthorEntries
 		}
 	}
+	tagAuthorKeys := personKeySet(parsePeople(tags["author"], RoleAuthor))
 	if len(composerKeys) > 0 && hasPersonOutsideSet(authorEntries, composerKeys) {
 		filtered := authorEntries[:0]
 		for _, entry := range authorEntries {
-			if entry.role == RoleAuthor && composerKeys[foldKey(entry.name)] {
+			if entry.role == RoleAuthor && composerKeys[foldKey(entry.name)] && !tagAuthorKeys[foldKey(entry.name)] {
 				continue
 			}
 			filtered = append(filtered, entry)

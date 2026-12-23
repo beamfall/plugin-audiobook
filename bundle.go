@@ -111,6 +111,19 @@ func Bundle() sdk.Bundle {
 			{Name: HydratedFingerprintField, Type: "text",
 				Label: sdk.LocaleString{"en": "Hydration Fingerprint", "fr": "Empreinte d'enrichissement"}},
 		},
+		LockableMediaFields: []string{
+			"title",
+			"summary",
+			"year",
+			"media.narrator",
+			"media.publisher",
+			"media.isbn",
+			"media.asin",
+			"media.subtitle",
+			"media.language",
+			"media.abridged",
+			"media.release-date",
+		},
 		EntityKinds: []sdk.EntityKind{
 			{
 				// One Kind for all humans: Author and Narrator
@@ -366,12 +379,11 @@ func Bundle() sdk.Bundle {
 				// {key} is "/works/OL…W"; the lookup path is "{id}.json".
 				LookupTemplate: "{id}.json",
 				FieldMap: map[string]string{
-					"title": "title",
-					// The work document's description is sometimes a bare string,
-					// sometimes {type, value} — the engine resolves the scalar
-					// path; the object form is left unmapped rather than guessed.
-					"summary": "description",
+					"title":   "title",
+					"summary": "description||description.value",
+					"year":    "first_publish_date",
 				},
+				Transforms: map[string]string{"year": "year-from-date"},
 				ArtworkMap: map[string]string{
 					"poster": "covers.0",
 				},

@@ -439,6 +439,21 @@ func TestBundleMediaFieldsAndGoogleBooksMetadataMappings(t *testing.T) {
 			t.Errorf("google-books FieldMap[%q] = %q, want %q", k, gotPath, wantPath)
 		}
 	}
+
+	olIdx := slices.IndexFunc(b.Scrapers, func(s sdk.ScraperSpec) bool { return s.ID == "open-library" })
+	if olIdx < 0 {
+		t.Fatal("open-library scraper missing")
+	}
+	ol := b.Scrapers[olIdx]
+	if ol.FieldMap["summary"] != "description||description.value" || ol.FieldMap["year"] != "first_publish_date" {
+		t.Errorf("open-library FieldMap = %+v", ol.FieldMap)
+	}
+	if ol.Transforms["year"] != "year-from-date" {
+		t.Errorf("open-library Transforms = %+v", ol.Transforms)
+	}
+	if len(b.LockableMediaFields) == 0 {
+		t.Fatal("LockableMediaFields is empty")
+	}
 }
 
 func TestITunesAudiobookSearchAndLookupMapping(t *testing.T) {
