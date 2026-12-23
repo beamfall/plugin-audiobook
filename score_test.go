@@ -211,4 +211,22 @@ func TestScorerAudiobookSignals(t *testing.T) {
 			t.Fatalf("Score = %v, want 1.0", got)
 		}
 	})
+
+	t.Run("empty summary skips author weight instead of penalizing", func(t *testing.T) {
+		cand := sdk.Candidate{
+			Title:   "Dune",
+			Summary: "",
+		}
+		parsed := sdk.ParsedMedia{
+			Title: "Dune",
+			Hints: map[string]string{"author": "Frank Herbert"},
+		}
+		got := scorer.Score(cand, parsed)
+		if got != 1.0 {
+			t.Fatalf("Score = %v, want 1.0 when summary is empty", got)
+		}
+		if got < audiobook.AutoApplyThreshold {
+			t.Fatalf("Score = %v, want >= AutoApplyThreshold (%v)", got, audiobook.AutoApplyThreshold)
+		}
+	})
 }

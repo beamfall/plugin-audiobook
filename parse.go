@@ -266,11 +266,12 @@ func (p *Parser) ParseWithContext(path string, probe sdk.ParseProbe, context sdk
 		// so a lone file in a disc folder is ordered by the disc alone.
 		if disc > 0 {
 			parsed.Index = disc * discStride
-		} else if tr, _ := trackTag(probe.Tags); tr == "" {
+		} else {
 			stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 			leafFolder := filepath.Base(dir)
 			// A lone file whose stem matches its book folder (e.g. "1984/1984.m4b")
-			// is a single-file book, not part N of a multi-part book.
+			// is a single-file book, not part N of a multi-part book, so keep
+			// grouping and index stable whether or not tags are present.
 			if strings.EqualFold(cleanName(stem), cleanName(leafFolder)) &&
 				!reFilenameDiscTrack.MatchString(stem) &&
 				!reTrailingPartOrdinal.MatchString(stem) &&

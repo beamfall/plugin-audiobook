@@ -769,4 +769,22 @@ func TestBareNumericTitleFalsePositiveGuards(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("single-file book matching folder is stable between tagged and untagged scans", func(t *testing.T) {
+		single := sdk.ParseContext{DirectoryMediaFileCount: sdk.DirectoryMediaFileCountSingle}
+		path := "/lib/Author/1984/1984.m4b"
+		tagged, okTagged := p.ParseWithContext(path, sdk.ParseProbe{
+			Tags: map[string]string{"track": "1984"},
+		}, single)
+		bare, okBare := p.ParseWithContext(path, sdk.ParseProbe{}, single)
+		if !okTagged || !okBare {
+			t.Fatalf("ParseWithContext(%q) okTagged=%v okBare=%v, want both true", path, okTagged, okBare)
+		}
+		if tagged.Title != bare.Title || tagged.PartGroup != bare.PartGroup || tagged.Index != bare.Index || tagged.IndexEnd != bare.IndexEnd {
+			t.Fatalf("tagged = %+v, bare = %+v, want identical title, PartGroup, Index, and IndexEnd", tagged, bare)
+		}
+		if bare.Title != "1984" || bare.Index != 0 || bare.IndexEnd != 0 || bare.PartGroup != "" {
+			t.Fatalf("bare = %+v, want Title=%q, Index=0, IndexEnd=0, PartGroup=\"\"", bare, "1984")
+		}
+	})
 }

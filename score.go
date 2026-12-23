@@ -61,10 +61,14 @@ func (Scorer) Score(candidate sdk.Candidate, parsed sdk.ParsedMedia) float64 {
 	corroborated := false
 
 	if author := strings.TrimSpace(parsed.Hints["author"]); author != "" {
-		candText := strings.TrimSpace(candidate.Summary + " " + candidate.Title)
-		if candText != "" {
+		if candSummary := strings.TrimSpace(candidate.Summary); candSummary != "" {
+			candText := candSummary + " " + candidate.Title
 			totalWeight += authorWeight
 			weightedSum += authorWeight * personMentionScore(author, candText)
+			corroborated = true
+		} else if titleAuthor := personMentionScore(author, candidate.Title); titleAuthor > 0 {
+			totalWeight += authorWeight
+			weightedSum += authorWeight * titleAuthor
 			corroborated = true
 		}
 	}
