@@ -486,3 +486,30 @@ func TestBundleLockableMediaFieldsAndSubtitle(t *testing.T) {
 		t.Errorf("RenderMediaSubtitle(fr) = %q, want %q", gotFR, want)
 	}
 }
+
+func TestBundleHomeRows(t *testing.T) {
+	b := Bundle()
+	sdktest.RunBundleConformance(t, b)
+
+	if len(b.HomeRows) != 3 {
+		t.Fatalf("len(HomeRows) = %d, want 3", len(b.HomeRows))
+	}
+	suggested := 0
+	for _, row := range b.HomeRows {
+		if row.Suggested {
+			suggested++
+		}
+	}
+	if suggested != 2 {
+		t.Fatalf("Suggested HomeRows = %d, want 2 (ADR-0251 §3.4)", suggested)
+	}
+	if b.HomeRows[0].ID != "continue-listening" || !b.HomeRows[0].Suggested {
+		t.Errorf("HomeRows[0] = %+v, want suggested continue-listening", b.HomeRows[0])
+	}
+	if b.HomeRows[1].ID != "next-in-series" || !b.HomeRows[1].Suggested {
+		t.Errorf("HomeRows[1] = %+v, want suggested next-in-series", b.HomeRows[1])
+	}
+	if b.HomeRows[2].ID != "recently-added" || b.HomeRows[2].Suggested {
+		t.Errorf("HomeRows[2] = %+v, want non-suggested recently-added", b.HomeRows[2])
+	}
+}

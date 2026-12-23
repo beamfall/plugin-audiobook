@@ -1,0 +1,295 @@
+package audiobook
+
+import (
+	"math"
+	"strconv"
+	"strings"
+	"unicode"
+
+	sdk "github.com/beamfall/plugin-sdk"
+	"golang.org/x/text/unicode/norm"
+)
+
+// AutoApplyThreshold is the Audiobook plugin's match-confidence cut for
+// unattended identification: candidates at or above it auto-apply, below it
+// queue for manual review.
+const AutoApplyThreshold = 0.75
+
+const (
+	// titleWeight, authorWeight, narratorWeight, yearWeight sum to 1.0 when all
+	// four signals are available.
+	titleWeight    = 0.44
+	authorWeight   = 0.28
+	narratorWeight = 0.12
+	yearWeight     = 0.16
+
+	containmentScore       = 0.85
+	noCorroborationPenalty = 0.25
+	letterlessScale        = 0.70
+	reissueYearScore       = 0.25
+)
+
+var _ sdk.MatchScorer = Scorer{}
+
+// Scorer implements sdk.MatchScorer for audiobook Media, weighting ISBN/ASIN
+// exact match, title similarity, author similarity, narrator similarity, and
+// publication year corroboration.
+type Scorer struct{}
+
+// NewScorer returns a ready Scorer.
+func NewScorer() *Scorer { return &Scorer{} }
+
+// Score returns a deterministic match confidence in [0, 1] for candidate against
+// parsed.
+func (Scorer) Score(candidate sdk.Candidate, parsed sdk.ParsedMedia) float64 {
+	title := titleScore(parsed.Title, candidate.Title)
+	if hasExactIdentifierMatch(candidate, parsed) {
+		if title > 0 {
+			return 1
+		}
+		if strings.TrimSpace(parsed.Title) == "" || strings.TrimSpace(candidate.Title) == "" {
+			return 0.90
+		}
+		return 0.85
+	}
+	if title == 0 {
+		return 0
+	}
+
+	totalWeight := titleWeight
+	weightedSum := titleWeight * title
+	corroborated := false
+
+	if author := strings.TrimSpace(parsed.Hints["author"]); author != "" {
+		candText := strings.TrimSpace(candidate.Summary + " " + candidate.Title)
+		if candText != "" {
+			totalWeight += authorWeight
+			weightedSum += authorWeight * personMentionScore(author, candText)
+			corroborated = true
+		}
+	}
+
+	if narrator := strings.TrimSpace(parsed.Hints["narrator"]); narrator != "" {
+		if candSummary := strings.TrimSpace(candidate.Summary); candSummary != "" {
+			totalWeight += narratorWeight
+			weightedSum += narratorWeight * personMentionScore(narrator, candSummary)
+			corroborated = true
+		}
+	}
+
+	if parsed.Year != 0 {
+		totalWeight += yearWeight
+		weightedSum += yearWeight * yearScore(parsed.Year, candidate.Year)
+		corroborated = true
+	}
+
+	var score float64
+	if !corroborated {
+		score = noCorroborationScore(title)
+	} else {
+		score = weightedSum / totalWeight
+	}
+
+	score = applySequenceAdjustment(score, candidate, parsed)
+	if score > 0 && candidate.Popularity > 0 && !math.IsNaN(candidate.Popularity) && !math.IsInf(candidate.Popularity, 0) {
+		score += math.Min(candidate.Popularity, 100) * 1e-5
+	}
+	if !hasLetter(parsed.Title) {
+		score *= letterlessScale
+	}
+	return clamp01(score)
+}
+
+func hasExactIdentifierMatch(candidate sdk.Candidate, parsed sdk.ParsedMedia) bool {
+	if len(parsed.Hints) == 0 {
+		return false
+	}
+	isbn := normalizeIdentifier(parsed.Hints["isbn"])
+	asin := normalizeIdentifier(parsed.Hints["asin"])
+	if isbn == "" && asin == "" {
+		return false
+	}
+	if candID := normalizeCandidateID(candidate.ID); candID != "" {
+		if (isbn != "" && candID == isbn) || (asin != "" && candID == asin) {
+			return true
+		}
+	}
+	if candidate.Summary != "" {
+		for _, tok := range strings.Fields(candidate.Summary) {
+			normTok := normalizeIdentifier(strings.Trim(tok, ".,;:()[]{}<>\"'"))
+			if normTok == "" {
+				continue
+			}
+			if (isbn != "" && normTok == isbn) || (asin != "" && normTok == asin) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func normalizeCandidateID(id string) string {
+	s := strings.TrimSpace(id)
+	lower := strings.ToLower(s)
+	for _, prefix := range []string{"isbn:", "asin:", "isbn-", "asin-"} {
+		if strings.HasPrefix(lower, prefix) {
+			s = s[len(prefix):]
+			break
+		}
+	}
+	return normalizeIdentifier(s)
+}
+
+func normalizeIdentifier(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range strings.TrimSpace(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToUpper(r))
+		}
+	}
+	return b.String()
+}
+
+func noCorroborationScore(title float64) float64 {
+	if title == 1 {
+		return 1
+	}
+	return math.Max(0, title-noCorroborationPenalty)
+}
+
+func titleScore(parsedTitle, candTitle string) float64 {
+	a := normalizeText(parsedTitle)
+	b := normalizeText(candTitle)
+	if a == "" || b == "" {
+		return 0
+	}
+	if a == b {
+		return 1
+	}
+	if strings.Contains(" "+a+" ", " "+b+" ") || strings.Contains(" "+b+" ", " "+a+" ") {
+		return containmentScore
+	}
+	return jaccardTokens(strings.Fields(a), strings.Fields(b))
+}
+
+func personMentionScore(person, candidateText string) float64 {
+	normPerson := normalizeText(person)
+	normText := normalizeText(candidateText)
+	if normPerson == "" || normText == "" {
+		return 0
+	}
+	if strings.Contains(" "+normText+" ", " "+normPerson+" ") {
+		return 1
+	}
+	pTokens := strings.Fields(normPerson)
+	if len(pTokens) == 0 {
+		return 0
+	}
+	textSet := make(map[string]struct{})
+	for _, t := range strings.Fields(normText) {
+		textSet[t] = struct{}{}
+	}
+	hits := 0
+	for _, t := range pTokens {
+		if _, ok := textSet[t]; ok {
+			hits++
+		}
+	}
+	return float64(hits) / float64(len(pTokens))
+}
+
+func yearScore(parsedYear, candYear int) float64 {
+	if candYear == 0 {
+		return 0
+	}
+	diff := parsedYear - candYear
+	if diff == 0 {
+		return 1
+	}
+	if diff == 1 || diff == -1 {
+		return 0.5
+	}
+	if diff > 1 {
+		return reissueYearScore
+	}
+	return 0
+}
+
+func applySequenceAdjustment(score float64, candidate sdk.Candidate, parsed sdk.ParsedMedia) float64 {
+	if parsed.Sequence == "" || (!candidate.SequencePresent && candidate.Sequence == 0) {
+		return score
+	}
+	seq, err := strconv.Atoi(strings.TrimSpace(parsed.Sequence))
+	if err != nil {
+		return score
+	}
+	if seq == candidate.Sequence {
+		return score + 0.03
+	}
+	return score - 0.05
+}
+
+func normalizeText(s string) string {
+	nfkd := norm.NFKD.String(s)
+	var b strings.Builder
+	b.Grow(len(nfkd))
+	lastSpace := true
+	for _, r := range nfkd {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+			lastSpace = false
+		} else if !lastSpace {
+			b.WriteByte(' ')
+			lastSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func jaccardTokens(a, b []string) float64 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	setA := make(map[string]struct{}, len(a))
+	for _, t := range a {
+		setA[t] = struct{}{}
+	}
+	setB := make(map[string]struct{}, len(b))
+	for _, t := range b {
+		setB[t] = struct{}{}
+	}
+	inter := 0
+	for t := range setA {
+		if _, ok := setB[t]; ok {
+			inter++
+		}
+	}
+	union := len(setA) + len(setB) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+func hasLetter(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func clamp01(v float64) float64 {
+	if math.IsNaN(v) || v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v
+}
