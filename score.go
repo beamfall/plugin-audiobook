@@ -187,13 +187,18 @@ func titleScore(parsedTitle, candTitle string) float64 {
 	return jaccardTokens(strings.Fields(a), strings.Fields(b))
 }
 
+// Credit lists use the same punctuation between names and roles. A label
+// ("Sound design:") or a byline ("foreword by") begins a new role, even
+// for contributions the scorer doesn't itself weight.
+const contributionLabel = `[\p{L}-]+(?:[ \t]+[\p{L}-]+)*(?:[ \t]*:|[ \t]+by\b)`
+
 var (
+	creditBoundary = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*` + contributionLabel)
+	authorCredit   = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*(?:authors?:[ \t]*|written by[ \t]+)([^\n]+)`)
+	narratorCredit = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*(?:narrators?:[ \t]*|(?:narrated|read) by[ \t]+)([^\n]+)`)
 	// A bare "By" can start a plot sentence. Only treat it as a byline
-	// when followed by a narrator credit.
-	authorCredit   = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:author:|written by)\s+([^\n]+)`)
-	pairedByline   = regexp.MustCompile(`(?im)^\s*by\s+(.+?)[.;]\s*(?:narrator:|narrated by|read by)\s+`)
-	narratorCredit = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:narrator:|narrated by|read by)\s+([^\n]+)`)
-	nextCredit     = regexp.MustCompile(`(?i)[.;]\s*(?:author:|written by|narrator:|narrated by|read by)\s+`)
+	// when followed by another credit.
+	pairedByline = regexp.MustCompile(`(?im)^[ \t]*by[ \t]+(.+?)[.;,|]\s*` + contributionLabel)
 )
 
 // Candidate has no structured credits. Only a labelled credit can conflict;
@@ -207,13 +212,14 @@ func creditScore(person, summary, title string, labels ...*regexp.Regexp) (float
 			// A semicolon can separate people within a role. Stop only
 			// when a new labelled credit begins.
 			names := match[1]
-			if loc := nextCredit.FindStringIndex(names); loc != nil {
+			if loc := creditBoundary.FindStringIndex(names); loc != nil {
 				names = names[:loc[0]]
 			}
 			return personMentionScore(person, names), true
 		}
 	}
-	if personMentionScore(person, summary) == 1 || personMentionScore(person, title) == 1 {
+	// Don't use a different contributor's name as evidence for a missing role.
+	if personMentionScore(person, title) == 1 || (!creditBoundary.MatchString(summary) && personMentionScore(person, summary) == 1) {
 		return 1, true
 	}
 	return 0, false

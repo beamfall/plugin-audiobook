@@ -155,7 +155,9 @@ func TestCreditLists(t *testing.T) {
 	const narrators = "Alice Smith; Ben Jones"
 	for _, tc := range []struct{ role, names, summary string }{
 		{"author", authors, "Author: " + authors},
+		{"author", authors, "Authors: " + authors + "; foreword by Another Writer"},
 		{"narrator", narrators, "Narrated by " + narrators},
+		{"narrator", narrators, "Narrators: " + narrators + "; Producer: Another Reader"},
 		{"author", authors, "Written by " + authors + "; Narrator: " + narrators},
 		{"narrator", narrators, "By " + authors + ". Read by " + narrators},
 	} {
@@ -171,6 +173,38 @@ func TestCreditLists(t *testing.T) {
 	cand := sdk.Candidate{Title: "Dune", Summary: "Author: Other Writer; Narrator: " + authors}
 	if got := scorer.Score(cand, parsed); got >= audiobook.AutoApplyThreshold {
 		t.Errorf("narrator credited as author: %v", got)
+	}
+}
+
+func TestContributorBoundaries(t *testing.T) {
+	scorer := audiobook.NewScorer()
+	for _, tc := range []struct{ role, credit, suffix string }{
+		{"author", "Author: Other Writer", "; foreword by Frank Herbert"},
+		{"author", "By Other Writer; foreword by Another Writer", "; Read by Frank Herbert"},
+		{"author", "Written by Other Writer", ". Introduction by Frank Herbert"},
+		{"author", "Author: Other Writer", "; Translation: Frank Herbert"},
+		{"author", "Author: Other Writer", ", with a preface by Frank Herbert"},
+		{"narrator", "Narrated by Other Reader", "; afterword by Frank Herbert"},
+		{"narrator", "Read by Other Reader", "; Sound design: Frank Herbert"},
+		{"narrator", "Narrator: Other Reader", "; edited by Frank Herbert"},
+		{"narrator", "Narrator: Other Reader", "; Author: Frank Herbert"},
+	} {
+		parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{tc.role: "Frank Herbert"}}
+		cand := sdk.Candidate{Title: "Dune", Summary: tc.credit}
+		want := scorer.Score(cand, parsed)
+		cand.Summary += tc.suffix
+		if got := scorer.Score(cand, parsed); got != want || (tc.role == "author" && got >= audiobook.AutoApplyThreshold) {
+			t.Errorf("%q: score %v, want unchanged conflict score %v", cand.Summary, got, want)
+		}
+	}
+	for _, role := range []string{"author", "narrator"} {
+		parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{role: "Frank Herbert"}}
+		cand := sdk.Candidate{Title: "Dune Deluxe"}
+		want := scorer.Score(cand, parsed)
+		cand.Summary = "Foreword by Frank Herbert"
+		if got := scorer.Score(cand, parsed); got != want {
+			t.Errorf("foreword corroborated missing %s: score %v, want %v", role, got, want)
+		}
 	}
 }
 
