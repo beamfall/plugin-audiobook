@@ -176,6 +176,24 @@ func TestCreditLists(t *testing.T) {
 	}
 }
 
+func TestPlotPunctuationIsNotAByline(t *testing.T) {
+	scorer := audiobook.NewScorer()
+	parsed := sdk.ParsedMedia{Title: "Dune", Hints: map[string]string{"author": "Frank Herbert"}}
+	for _, summary := range []string{
+		"By day, Paul is haunted by visions.",
+		"By night; the camp is surrounded by enemies.",
+		"By dawn, one thing is clear: Paul must leave.",
+		"By noon. Arrakis: a world without rain.",
+		"By sunrise, Paul faces a choice: fight or flee. Narrated by Simon Vance.",
+		"By day, Paul is haunted by visions. Narrated by Simon Vance.",
+	} {
+		cand := sdk.Candidate{Title: parsed.Title, Summary: summary}
+		if got := scorer.Score(cand, parsed); got != 1 {
+			t.Errorf("%q: score %v, want 1", summary, got)
+		}
+	}
+}
+
 func TestContributorBoundaries(t *testing.T) {
 	scorer := audiobook.NewScorer()
 	for _, tc := range []struct{ role, credit, suffix string }{

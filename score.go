@@ -187,18 +187,25 @@ func titleScore(parsedTitle, candTitle string) float64 {
 	return jaccardTokens(strings.Fields(a), strings.Fields(b))
 }
 
-// Credit lists use the same punctuation between names and roles. A label
-// ("Sound design:") or a byline ("foreword by") begins a new role, even
-// for contributions the scorer doesn't itself weight.
-const contributionLabel = `[\p{L}-]+(?:[ \t]+[\p{L}-]+)*(?:[ \t]*:|[ \t]+by\b)`
+// Credit lists use the same punctuation between names and roles. Only a known
+// role ("Sound design:", "foreword by") begins a new one, so that plot text such
+// as "haunted by" is never read as a credit.
+const (
+	contributionLabel = `(?:with[ \t]+(?:an?[ \t]+)?)?(?:(?:original|new|special|additional)[ \t]+)?` +
+		`(?:authors?|narrators?|narration|narrated|read|written|foreword|afterword|introduction|preface|` +
+		`translat(?:ion|ed|or)|edit(?:ed|or|ing)|illustrat(?:ed|ions?|or)|adapt(?:ed|ation)|` +
+		`produc(?:ed|er|tion)|direct(?:ed|or|ion)|perform(?:ed|er|ance)|compos(?:ed|er)|music|` +
+		`sound[ \t]+design(?:ed|er)?|cover[ \t]+(?:art|design))(?:[ \t]*:|[ \t]+by\b)`
+	personName = `\p{Lu}[\p{L}.'’-]*(?:[ \t]+(?:\p{Lu}[\p{L}.'’-]*|and|&|de|van|von|le|la))*`
+)
 
 var (
 	creditBoundary = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*` + contributionLabel)
 	authorCredit   = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*(?:authors?:[ \t]*|written by[ \t]+)([^\n]+)`)
 	narratorCredit = regexp.MustCompile(`(?im)(?:^|[.;,|])[ \t]*(?:narrators?:[ \t]*|(?:narrated|read) by[ \t]+)([^\n]+)`)
-	// A bare "By" can start a plot sentence. Only treat it as a byline
-	// when followed by another credit.
-	pairedByline = regexp.MustCompile(`(?im)^[ \t]*by[ \t]+(.+?)[.;,|]\s*` + contributionLabel)
+	// A bare "By" can start a plot sentence. Only treat it as a byline when
+	// capitalized names are followed directly by another credit.
+	pairedByline = regexp.MustCompile(`(?m)^[ \t]*[Bb][Yy][ \t]+(` + personName + `(?:[;,][ \t]*` + personName + `)*)[.;,|]\s*(?i:` + contributionLabel + `)`)
 )
 
 // Candidate has no structured credits. Only a labelled credit can conflict;
