@@ -83,6 +83,8 @@ func Bundle() sdk.Bundle {
 		// fills the text Media field, and MapHydration adds narrator Person credits.
 		// ISBN/ASIN are identification keys the scrapers look up against.
 		MediaFields: []sdk.FieldSpec{
+			{Name: "author", Type: "text",
+				Label: sdk.LocaleString{"en": "Author", "fr": "Auteur"}},
 			{Name: "narrator", Type: "text", Filterable: true,
 				Label: sdk.LocaleString{"en": "Narrator", "fr": "Narrateur"}},
 			{Name: "publisher", Type: "text",
@@ -332,7 +334,8 @@ func Bundle() sdk.Bundle {
 				// engine resolves the first result element against this map.
 				LookupTemplate: "/lookup?id={id}",
 				FieldMap: map[string]string{
-					"title": "collectionName",
+					"title":        "collectionName",
+					"media.author": "artistName",
 					// description is occasional on the audiobook endpoint.
 					"summary": "description",
 					// releaseDate is ISO-8601 → year transform.
@@ -375,6 +378,7 @@ func Bundle() sdk.Bundle {
 				LookupTemplate:  "/volumes/{id}",
 				FieldMap: map[string]string{
 					"title":          "volumeInfo.title",
+					"media.author":   "volumeInfo.authors.0",
 					"summary":        "volumeInfo.description",
 					"media.subtitle": "volumeInfo.subtitle",
 					"media.language": "volumeInfo.language",

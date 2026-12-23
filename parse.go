@@ -638,6 +638,9 @@ func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.Parse
 	if narrator := firstNonEmpty(tagValue(probe.Tags, "narrator", "composer"), strings.Join(folder.Narrators, ", ")); narrator != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "narrator", Text: narrator})
 	}
+	if authors := authorNames(bookCredits(lowerKeys(probe.Tags), folder)); authors != "" {
+		fields = append(fields, sdk.ParsedTextField{Name: "author", Text: authors})
+	}
 	if isbn := firstNonEmpty(tagValue(probe.Tags, "isbn"), folder.ISBN); isbn != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "isbn", Text: isbn})
 	}

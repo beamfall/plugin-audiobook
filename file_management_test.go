@@ -26,10 +26,10 @@ func TestFileManagementConformance(t *testing.T) {
 				PartOrdinal: "1",
 				Ext:         "m4b",
 				MediaFields: map[string]string{
+					"author":   "Brandon Sanderson",
 					"narrator": "Kate Reading",
 				},
 				Relations: map[string]filetemplate.RelationValue{
-					RelationCreditedOn: {Title: "Brandon Sanderson"},
 					RelationContainsBook: {
 						Title: "The Stormlight Archive",
 						Attrs: map[string]string{AttributeSequence: "2.5"},
@@ -46,10 +46,8 @@ func TestFileManagementConformance(t *testing.T) {
 				Year:  "2021",
 				Ext:   "m4b",
 				MediaFields: map[string]string{
+					"author":   "Andy Weir",
 					"narrator": "Ray Porter",
-				},
-				Relations: map[string]filetemplate.RelationValue{
-					RelationCreditedOn: {Title: "Andy Weir"},
 				},
 			},
 			WantPath: "Andy Weir/Andy Weir - Project Hail Mary (2021) (Read by Ray Porter)/Project Hail Mary.m4b",
@@ -71,9 +69,7 @@ func TestFileManagementConformance(t *testing.T) {
 				Year:        "1969",
 				PartOrdinal: "3",
 				Ext:         "mp3",
-				Relations: map[string]filetemplate.RelationValue{
-					RelationCreditedOn: {Title: "Frank Herbert"},
-				},
+				MediaFields: map[string]string{"author": "Frank Herbert"},
 			},
 			WantPath: "Frank Herbert/Frank Herbert - Dune - Messiah (1969)/Dune - Messiah - Part 03.mp3",
 		},
@@ -81,15 +77,57 @@ func TestFileManagementConformance(t *testing.T) {
 			Name:     "flat-author-title missing required title",
 			PresetID: "flat-author-title",
 			Context: filetemplate.Context{
-				Ext: "m4b",
-				Relations: map[string]filetemplate.RelationValue{
-					RelationCreditedOn: {Title: "Frank Herbert"},
-				},
+				Ext:         "m4b",
+				MediaFields: map[string]string{"author": "Frank Herbert"},
 			},
 			WantPath:            "Frank Herbert/Frank Herbert -/.m4b",
 			WantMissingRequired: true,
 		},
 	})
+}
+
+func TestPresetAuthorRoleRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tags   map[string]string
+		author string
+	}{
+		{"narrator only", map[string]string{"narrator": "Scott Brick"}, ""},
+		{"translator only", map[string]string{"translator": "Jane Doe"}, ""},
+		{"nonauthors first", map[string]string{"album_artist": "Scott Brick (narrator); Jane Doe (translator); Frank Herbert"}, "Frank Herbert"},
+		{"self narrated", map[string]string{"author": "Tina Fey", "narrator": "Tina Fey"}, "Tina Fey"},
+		{"coauthors", map[string]string{"author": "Terry Pratchett; Neil Gaiman", "translator": "Jane Doe"}, "Terry Pratchett; Neil Gaiman"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const path = "/Books/Good Omens/book.m4b"
+			fields := func(path string, tags map[string]string) map[string]string {
+				out := map[string]string{}
+				for _, f := range New().ParseMediaFields(path, sdk.ParseProbe{Tags: tags}) {
+					out[f.Name] = f.Text
+				}
+				return out
+			}
+			first := MapHydration(tc.tags, path).Relations[0]
+			ctx := filetemplate.Context{
+				Title: "Good Omens", Ext: "m4b", MediaFields: fields(path, tc.tags),
+				Relations: map[string]filetemplate.RelationValue{RelationCreditedOn: {Title: first.From.Title, Attrs: first.Attributes}},
+			}
+			if ctx.MediaFields["author"] != tc.author {
+				t.Fatalf("parsed fields: %v, want author %q", ctx.MediaFields, tc.author)
+			}
+			for _, preset := range Bundle().FileManagement.Presets {
+				tmpl, err := filetemplate.Parse(preset.Template)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dest := tmpl.Render(ctx).Path
+				if !strings.HasPrefix(dest, firstNonEmpty(tc.author, "Unknown Author")+"/") ||
+					fields(dest, nil)["author"] != tc.author || authorNames(MapHydration(nil, dest).Relations) != tc.author {
+					t.Errorf("%s: %q did not preserve author %q", preset.ID, dest, tc.author)
+				}
+			}
+		})
+	}
 }
 
 func TestPresetFreshScan(t *testing.T) {
@@ -100,8 +138,8 @@ func TestPresetFreshScan(t *testing.T) {
 		}
 		ctx := filetemplate.Context{
 			Title: "Dune Messiah", Year: "1969", Ext: "m4b",
-			MediaFields: map[string]string{"narrator": "Scott Brick"},
-			Relations:   map[string]filetemplate.RelationValue{RelationCreditedOn: {Title: "Frank Herbert"}},
+			MediaFields: map[string]string{"narrator": "Scott Brick", "author": "Frank Herbert"},
+			Relations:   map[string]filetemplate.RelationValue{},
 		}
 		check := func(year, part int, series, sequence string) {
 			t.Helper()
@@ -112,7 +150,7 @@ func TestPresetFreshScan(t *testing.T) {
 				t.Errorf("fresh parse of %q: %+v", path, got)
 			}
 			relations := MapHydration(nil, path).Relations
-			assertCredit(t, relations, KindPerson, ctx.Relations[RelationCreditedOn].Title, AttributeRole, RoleAuthor)
+			assertCredit(t, relations, KindPerson, ctx.MediaFields["author"], AttributeRole, RoleAuthor)
 			if preset.Default {
 				assertCredit(t, relations, KindPerson, ctx.MediaFields["narrator"], AttributeRole, RoleNarrator)
 			}
@@ -124,7 +162,7 @@ func TestPresetFreshScan(t *testing.T) {
 		if preset.Default {
 			ctx.Title, ctx.Year, ctx.PartOrdinal = "Edgedancer", "2016", "1"
 			ctx.MediaFields["narrator"] = "Kate Reading"
-			ctx.Relations[RelationCreditedOn] = filetemplate.RelationValue{Title: "Brandon Sanderson"}
+			ctx.MediaFields["author"] = "Brandon Sanderson"
 			for _, sequence := range []string{"2.5", ""} {
 				const series = "The Stormlight Archive"
 				ctx.Relations[RelationContainsBook] = filetemplate.RelationValue{
@@ -148,12 +186,12 @@ func assertCredit(t *testing.T, relations []HydrationRelation, kind, title, attr
 
 func TestSidecarWritebackFreshScan(t *testing.T) {
 	fields := map[string]string{
-		"subtitle": "The Second Book", "asin": "B012345678", "language": "en",
+		"author": "Brandon Sanderson", "subtitle": "The Second Book", "asin": "B012345678", "language": "en",
 		"publisher": "Tor", "isbn": "9780765311788", "narrator": "Kate Reading",
 		"abridged": "false", "release-date": "2016-11-22",
 	}
 	sources := map[string]string{
-		"title": "Edgedancer", "rel.credited-on.title": "Brandon Sanderson",
+		"title":                   "Edgedancer",
 		"rel.contains-book.title": "The Stormlight Archive", "rel.contains-book@attr.sequence": "2.5",
 	}
 	for key, value := range fields {

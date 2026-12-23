@@ -272,7 +272,9 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 	for _, entry := range parsePeople(narrators, RoleNarrator) {
 		names = append(names, entry.name)
 	}
+	out.Relations = credits(map[string]string{"author": strings.Join(merged.authors, "; "), "narrator": narrators})
 	for _, field := range []SidecarField{
+		{Name: "author", Text: authorNames(out.Relations)},
 		{Name: "narrator", Text: strings.Join(names, ", ")},
 		{Name: "publisher", Text: merged.publisher},
 		{Name: "isbn", Text: merged.isbn},
@@ -286,7 +288,6 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 			out.MediaFields = append(out.MediaFields, field)
 		}
 	}
-	out.Relations = credits(map[string]string{"author": strings.Join(merged.authors, "; "), "narrator": narrators})
 	for _, series := range merged.series {
 		if relation, ok := seriesRelation(map[string]string{"series": series.name, "series-part": series.sequence}, "", folderName{}); ok {
 			out.Relations = append(out.Relations, relation)

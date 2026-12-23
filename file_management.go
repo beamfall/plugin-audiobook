@@ -15,13 +15,13 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 				DisplayName: sdk.LocaleString{"en": "Author / Series / Title", "fr": "Auteur / Série / Titre"},
 				// Repeat a known author in the book folder for untagged credit recovery.
 				// The marked series folder also identifies series without a position.
-				Template: `{rel.credited-on.title??"Unknown Author"}/[Series - {rel.contains-book.title}/][{rel.contains-book@attr.sequence|pad:2} - ][{rel.credited-on.title} - ]{title}[ ({year})][ (Read by {media.narrator})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
+				Template: `{media.author??"Unknown Author"}/[Series - {rel.contains-book.title}/][{rel.contains-book@attr.sequence|pad:2} - ][{media.author} - ]{title}[ ({year})][ (Read by {media.narrator})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
 				Default:  true,
 			},
 			{
 				ID:          "flat-author-title",
 				DisplayName: sdk.LocaleString{"en": "Author / Title (Flat)", "fr": "Auteur / Titre (plat)"},
-				Template:    `{rel.credited-on.title??"Unknown Author"}/[{rel.credited-on.title} - ]{title}[ ({year})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
+				Template:    `{media.author??"Unknown Author"}/[{media.author} - ]{title}[ ({year})]/{title}[ - Part {partOrdinal|pad:2}].{ext}`,
 			},
 		},
 		CompanionSidecars: []sdk.CompanionSidecarSpec{
@@ -179,12 +179,7 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 					Writable:   true,
 				},
 				{
-					// credited-on is this bundle's sole person-to-media credit
-					// relation (distinguished by the role attribute: author,
-					// narrator, translator). Hosts filter by role="author" when
-					// writing author tags; narrators are mapped separately via
-					// media.narrator above.
-					Source: "rel.credited-on.title",
+					Source: "media.author",
 					FormatKeys: map[string]string{
 						"json-sidecar": "authors",
 						"opf-sidecar":  "dc:creator[aut]",

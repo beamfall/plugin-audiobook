@@ -150,14 +150,8 @@ var roleKeywords = map[string]string{
 func MapHydration(tags map[string]string, path string) Hydration {
 	lookup := lowerKeys(tags)
 	folder := folderEvidence(path, lookup)
-	if firstTag(lookup, "album_artist", "artist", "author") == "" && len(folder.Authors) > 0 {
-		lookup["author"] = strings.Join(folder.Authors, "; ")
-	}
-	if firstTag(lookup, "narrator", "composer") == "" && len(folder.Narrators) > 0 {
-		lookup["narrator"] = strings.Join(folder.Narrators, "; ")
-	}
 	var relations []HydrationRelation
-	relations = append(relations, credits(lookup)...)
+	relations = append(relations, bookCredits(lookup, folder)...)
 	if series, ok := seriesRelation(lookup, path, folder); ok {
 		relations = append(relations, series)
 	}
@@ -168,6 +162,28 @@ func MapHydration(tags map[string]string, path string) Hydration {
 		})
 	}
 	return Hydration{Relations: relations, Mapped: len(relations) > 0}
+}
+
+func bookCredits(lookup map[string]string, folder folderName) []HydrationRelation {
+	if firstTag(lookup, "album_artist", "artist", "author") == "" && len(folder.Authors) > 0 {
+		lookup["author"] = strings.Join(folder.Authors, "; ")
+	}
+	if firstTag(lookup, "narrator", "composer") == "" && len(folder.Narrators) > 0 {
+		lookup["narrator"] = strings.Join(folder.Narrators, "; ")
+	}
+	return credits(lookup)
+}
+
+// The template resolver cannot select credited-on by role. Persist only the
+// authors, including authors who also narrated or translated their book.
+func authorNames(relations []HydrationRelation) string {
+	var names []string
+	for _, r := range relations {
+		if r.Name == RelationCreditedOn && slices.Contains(strings.Split(r.Attributes[AttributeRole], ", "), RoleAuthor) {
+			names = append(names, r.From.Title)
+		}
+	}
+	return strings.Join(names, "; ")
 }
 
 // lowerKeys copies tags under lowercase keys. Keys are visited in sorted order
