@@ -440,3 +440,77 @@ func TestBundleMediaFieldsAndGoogleBooksMetadataMappings(t *testing.T) {
 		}
 	}
 }
+
+func TestITunesAudiobookSearchAndLookupMapping(t *testing.T) {
+	b := Bundle()
+	if err := sdk.ValidateBundle(b); err != nil {
+		t.Fatalf("sdk.ValidateBundle: %v", err)
+	}
+
+	idx := slices.IndexFunc(b.Scrapers, func(s sdk.ScraperSpec) bool { return s.ID == "itunes-audiobook" })
+	if idx < 0 {
+		t.Fatal("itunes-audiobook scraper missing")
+	}
+	spec := b.Scrapers[idx]
+
+	var doc map[string]any
+	const rawResp = `{
+		"resultCount": 1,
+		"results": [{
+			"collectionId": 1441715064,
+			"collectionName": "Project Hail Mary",
+			"artistName": "Andy Weir",
+			"description": "A lone astronaut must save Earth.",
+			"releaseDate": "2021-05-04T07:00:00Z",
+			"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/100x100bb.jpg",
+			"primaryGenreName": "Sci-Fi & Fantasy"
+		}]
+	}`
+	if err := json.Unmarshal([]byte(rawResp), &doc); err != nil {
+		t.Fatalf("unmarshal iTunes fixture: %v", err)
+	}
+
+	trace := sdktest.CompileScraperTrace(spec, sdktest.TraceInput{
+		Query:     "Project Hail Mary",
+		ID:        "1441715064",
+		SearchDoc: doc,
+		LookupDoc: doc,
+	})
+
+	wantFields := map[string]string{
+		"title":   "Project Hail Mary",
+		"summary": "A lone astronaut must save Earth.",
+		"year":    "2021",
+	}
+	wantArtwork := map[string]string{
+		"poster": "https://is1-ssl.mzstatic.com/image/thumb/Music115/100x100bb.jpg",
+	}
+	if !reflect.DeepEqual(trace.Fields, wantFields) {
+		t.Errorf("lookup Fields = %v, want %v", trace.Fields, wantFields)
+	}
+	if !reflect.DeepEqual(trace.Artwork, wantArtwork) {
+		t.Errorf("lookup Artwork = %v, want %v", trace.Artwork, wantArtwork)
+	}
+
+	if len(trace.Candidates) != 1 {
+		t.Fatalf("len(Candidates) = %d, want 1", len(trace.Candidates))
+	}
+	cand := trace.Candidates[0]
+	if cand.ID != "1441715064" {
+		t.Errorf("candidate ID = %q, want %q", cand.ID, "1441715064")
+	}
+	if !reflect.DeepEqual(cand.Fields, wantFields) {
+		t.Errorf("candidate Fields = %v, want %v", cand.Fields, wantFields)
+	}
+	if !reflect.DeepEqual(cand.Artwork, wantArtwork) {
+		t.Errorf("candidate Artwork = %v, want %v", cand.Artwork, wantArtwork)
+	}
+
+	wantEntities := []sdk.EntityMap{
+		{Kind: "person", Relation: "credited-on", Path: "results.0.artistName"},
+		{Kind: "genre", Relation: "genre-of", Path: "results.0.primaryGenreName"},
+	}
+	if !reflect.DeepEqual(spec.EntityMaps, wantEntities) {
+		t.Errorf("EntityMaps = %+v, want %+v", spec.EntityMaps, wantEntities)
+	}
+}

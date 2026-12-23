@@ -262,11 +262,13 @@ func Bundle() sdk.Bundle {
 		Scrapers: []sdk.ScraperSpec{
 			{
 				// iTunes Search API, audiobook endpoint (media=audiobook).
-				// Keyless, rate-limited. {"results": [{
-				// collectionName, artistName, description, releaseDate,
-				// artworkUrl100, primaryGenreName}, …]} — the search element and
-				// lookup document share keys, so one FieldMap serves both; the
-				// candidate id is collectionId, fed back to the lookup endpoint.
+				// Keyless, rate-limited. Both /search and /lookup return
+				// {"resultCount": N, "results": [{collectionId, collectionName,
+				// artistName, description, releaseDate, artworkUrl100,
+				// primaryGenreName}, …]}. Search resolves SearchFieldMap /
+				// SearchArtworkMap against each element of CandidatesPath
+				// ("results"), whereas Lookup resolves FieldMap / ArtworkMap /
+				// EntityMaps against the top-level document (hence "results.0.").
 				ID:              "itunes-audiobook",
 				DisplayName:     sdk.L("Apple Books (iTunes Search)"),
 				Kind:            "http-json",
@@ -274,28 +276,34 @@ func Bundle() sdk.Bundle {
 				SearchTemplate:  "/search?media=audiobook&term={query}",
 				CandidatesPath:  "results",
 				CandidateIDPath: "collectionId",
-				// GET /lookup?id={id} — same wrapping ({"results": [...]}); the
-				// engine resolves the first result element against this map.
-				LookupTemplate: "/lookup?id={id}",
-				FieldMap: map[string]string{
-					"title": "collectionName",
-					// description is occasional on the audiobook endpoint.
+				LookupTemplate:  "/lookup?id={id}",
+				SearchFieldMap: map[string]string{
+					"title":   "collectionName",
 					"summary": "description",
+					"year":    "releaseDate",
+				},
+				SearchArtworkMap: map[string]string{
+					"poster": "artworkUrl100",
+				},
+				FieldMap: map[string]string{
+					"title": "results.0.collectionName",
+					// description is occasional on the audiobook endpoint.
+					"summary": "results.0.description",
 					// releaseDate is ISO-8601 → year transform.
-					"year": "releaseDate",
+					"year": "results.0.releaseDate",
 				},
 				Transforms: map[string]string{"year": "year-from-date"},
 				ArtworkMap: map[string]string{
 					// 100px square art (the only size this endpoint returns);
 					// rendered square via the poster slot.
-					"poster": "artworkUrl100",
+					"poster": "results.0.artworkUrl100",
 				},
 				// Author hydration: artistName is the book's author. genre is
 				// primaryGenreName. NamePath empty means the resolved scalar IS
 				// the name.
 				EntityMaps: []sdk.EntityMap{
-					{Kind: "person", Relation: "credited-on", Path: "artistName"},
-					{Kind: "genre", Relation: "genre-of", Path: "primaryGenreName"},
+					{Kind: "person", Relation: "credited-on", Path: "results.0.artistName"},
+					{Kind: "genre", Relation: "genre-of", Path: "results.0.primaryGenreName"},
 				},
 				// ~1 request/18s (iTunes Search API rate-limit guidance).
 				MinRequestIntervalMS: 18000,
