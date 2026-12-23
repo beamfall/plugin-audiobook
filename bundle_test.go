@@ -440,3 +440,49 @@ func TestBundleMediaFieldsAndGoogleBooksMetadataMappings(t *testing.T) {
 		}
 	}
 }
+
+func TestBundleLockableMediaFieldsAndSubtitle(t *testing.T) {
+	b := Bundle()
+	wantLockable := []string{
+		"title",
+		"sortTitle",
+		"summary",
+		"year",
+		sdk.MediaFieldKeyPrefix + "subtitle",
+		sdk.MediaFieldKeyPrefix + "narrator",
+		sdk.MediaFieldKeyPrefix + "publisher",
+		sdk.MediaFieldKeyPrefix + "isbn",
+		sdk.MediaFieldKeyPrefix + "asin",
+		sdk.MediaFieldKeyPrefix + "language",
+		sdk.MediaFieldKeyPrefix + "abridged",
+		sdk.MediaFieldKeyPrefix + "release-date",
+	}
+	if !reflect.DeepEqual(b.LockableMediaFields, wantLockable) {
+		t.Errorf("LockableMediaFields = %v, want %v", b.LockableMediaFields, wantLockable)
+	}
+	if len(b.MediaSubtitle) == 0 {
+		t.Fatal("MediaSubtitle is empty")
+	}
+	gotEN := sdk.RenderMediaSubtitle(b.MediaSubtitle, "en", func(name string) (string, bool) {
+		switch name {
+		case "sequence":
+			return "2", true
+		case "narrator":
+			return "Michael Kramer", true
+		default:
+			return "", false
+		}
+	})
+	if want := "Book 2 · Narrated by Michael Kramer"; gotEN != want {
+		t.Errorf("RenderMediaSubtitle(en) = %q, want %q", gotEN, want)
+	}
+	gotFR := sdk.RenderMediaSubtitle(b.MediaSubtitle, "fr", func(name string) (string, bool) {
+		if name == "sequence" {
+			return "2", true
+		}
+		return "", false
+	})
+	if want := "Tome 2"; gotFR != want {
+		t.Errorf("RenderMediaSubtitle(fr) = %q, want %q", gotFR, want)
+	}
+}

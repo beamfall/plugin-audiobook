@@ -157,6 +157,7 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 	} else if rawAlbum != "" {
 		parsed.Title = cleanAlbumTitle(rawAlbum, author, bookParentFolder(dir, parsed.Sequence))
 	}
+	usedAuthorFolder := false
 	if parsed.Title == "" {
 		// No album tag: the leaf folder usually names the book (the
 		// "Author/Series ##/Title/" convention). Two exceptions fall back to the
@@ -167,11 +168,14 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 		// author and the title lives in the filename.
 		folder := cleanBookFolderTitle(leafFolder, author, bookParentFolder(dir, parsed.Sequence))
 		if folder == "" || folderIsAuthor(folder, tags) {
+			usedAuthorFolder = folderIsAuthor(folder, tags)
 			stemTitle := strings.TrimSpace(reTrailingStemPart.ReplaceAllString(stemClean, ""))
 			if stemTitle == "" {
 				stemTitle = stemClean
 			}
-			parsed.Title = firstNonEmpty(cleanName(stripLeadingOrdinal(stemTitle)), folder)
+			// Preserve an all-digit title (e.g. "1984.m4b") rather than
+			// stripping it to "" and falling back to the author folder name.
+			parsed.Title = firstNonEmpty(cleanName(stripLeadingOrdinal(stemTitle)), cleanName(stemTitle), folder)
 		} else {
 			parsed.Title = folder
 		}
@@ -194,7 +198,8 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 		parsed.Index = fnDiscOrd
 		parsed.PartGroup = filepath.Clean(dir)
 	}
-	if parsed.PartGroup == "" && !reLeadingDiscOnly.MatchString(stem) {
+	bareNumericFlatTitle := usedAuthorFolder && reDigitsOnly.MatchString(strings.TrimSpace(stemClean))
+	if parsed.PartGroup == "" && !bareNumericFlatTitle && !reLeadingDiscOnly.MatchString(stem) {
 		if m := reLeadingOrdinal.FindStringSubmatch(stem); m != nil {
 			if n := atoi(m[1]); validTrack(n, effDisc) {
 				parsed.Index = n
@@ -256,10 +261,24 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 func (p *Parser) ParseWithContext(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk.ParsedMedia, bool) {
 	parsed, ok := p.Parse(path, probe)
 	if context.DirectoryMediaFileCount == sdk.DirectoryMediaFileCountSingle && ok {
+		dir, disc := bookDir(filepath.Dir(path))
 		// A rescan parses an unchanged single-file folder without its tags,
 		// so a lone file in a disc folder is ordered by the disc alone.
-		if _, disc := bookDir(filepath.Dir(path)); disc > 0 {
+		if disc > 0 {
 			parsed.Index = disc * discStride
+		} else if tr, _ := trackTag(probe.Tags); tr == "" {
+			stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+			leafFolder := filepath.Base(dir)
+			// A lone file whose stem matches its book folder (e.g. "1984/1984.m4b")
+			// is a single-file book, not part N of a multi-part book.
+			if strings.EqualFold(cleanName(stem), cleanName(leafFolder)) &&
+				!reFilenameDiscTrack.MatchString(stem) &&
+				!reTrailingPartOrdinal.MatchString(stem) &&
+				!reKeywordOrdinalOnly.MatchString(stem) {
+				parsed.Index = 0
+				parsed.IndexEnd = 0
+				parsed.PartGroup = ""
+			}
 		}
 	}
 	if context.DirectoryMediaFileCount != sdk.DirectoryMediaFileCountMultiple || !ok {

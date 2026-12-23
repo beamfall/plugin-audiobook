@@ -111,6 +111,25 @@ func Bundle() sdk.Bundle {
 			{Name: HydratedFingerprintField, Type: "text",
 				Label: sdk.LocaleString{"en": "Hydration Fingerprint", "fr": "Empreinte d'enrichissement"}},
 		},
+		LockableMediaFields: []string{
+			"title",
+			"sortTitle",
+			"summary",
+			"year",
+			sdk.MediaFieldKeyPrefix + "subtitle",
+			sdk.MediaFieldKeyPrefix + "narrator",
+			sdk.MediaFieldKeyPrefix + "publisher",
+			sdk.MediaFieldKeyPrefix + "isbn",
+			sdk.MediaFieldKeyPrefix + "asin",
+			sdk.MediaFieldKeyPrefix + "language",
+			sdk.MediaFieldKeyPrefix + "abridged",
+			sdk.MediaFieldKeyPrefix + "release-date",
+		},
+		MediaSubtitle: []sdk.LocaleString{
+			{"en": "Book {sequence}", "fr": "Tome {sequence}"},
+			{"en": "{subtitle}", "fr": "{subtitle}"},
+			{"en": "Narrated by {narrator}", "fr": "Lu par {narrator}"},
+		},
 		EntityKinds: []sdk.EntityKind{
 			{
 				// One Kind for all humans: Author and Narrator
