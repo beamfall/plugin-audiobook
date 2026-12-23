@@ -58,4 +58,26 @@ func TestBookPlayerSpecTransport(t *testing.T) {
 		*book.Skip.Back != 30 || *book.Skip.Forward != 30 {
 		t.Fatalf("book skip = %+v, want 30 back and 30 forward", book.Skip)
 	}
+	if book.PlaybackOptions == nil || book.PlaybackOptions.Speed == nil {
+		t.Fatalf("book playbackOptions.speed = nil")
+	}
+	speed := book.PlaybackOptions.Speed
+	if speed.Offered == nil || !*speed.Offered || speed.Default == nil || *speed.Default != 1 ||
+		speed.Remember != "per-item" || !reflect.DeepEqual(speed.Steps, []float64{0.75, 1, 1.25, 1.5, 1.75, 2}) {
+		t.Fatalf("book playbackOptions.speed = %+v", speed)
+	}
+	if book.PlaybackOptions.TrimSilence == nil || book.PlaybackOptions.TrimSilence.Offered == nil || !*book.PlaybackOptions.TrimSilence.Offered {
+		t.Fatalf("book playbackOptions.trim-silence = %+v, want offered=true", book.PlaybackOptions.TrimSilence)
+	}
+	sleep := book.PlaybackOptions.SleepTimer
+	if sleep == nil || sleep.Offered == nil || !*sleep.Offered ||
+		!reflect.DeepEqual(sleep.PresetsMinutes, []int{5, 15, 30, 45, 60}) ||
+		sleep.EndOfItem == nil || !*sleep.EndOfItem ||
+		sleep.EndOfChapter == nil || !*sleep.EndOfChapter {
+		t.Fatalf("book playbackOptions.sleep-timer = %+v", sleep)
+	}
+	if book.Markers == nil || book.Markers.Intro != "offer-skip" || book.Markers.Recap != "none" ||
+		book.Markers.Credits != "none" || book.Markers.Ad != "none" {
+		t.Fatalf("book markers = %+v", book.Markers)
+	}
 }

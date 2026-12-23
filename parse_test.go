@@ -727,3 +727,113 @@ func TestParseMediaFieldsExtraTags(t *testing.T) {
 		})
 	}
 }
+
+func TestDelegatedPartGrouping(t *testing.T) {
+	p := New()
+	multi := sdk.ParseContext{DirectoryMediaFileCount: sdk.DirectoryMediaFileCountMultiple}
+	single := sdk.ParseContext{DirectoryMediaFileCount: sdk.DirectoryMediaFileCountSingle}
+	for _, tc := range []struct {
+		path, group string
+		tags        map[string]string
+		ctx         sdk.ParseContext
+		index       int
+	}{
+		{"/lib/Flea/01.mp3", "/lib/Flea", map[string]string{"album_artist": "Flea"}, multi, 1},
+		{"/lib/Flea/02.mp3", "/lib/Flea", map[string]string{"artist": "Flea", "album": "02"}, multi, 2},
+		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"disc": "1", "track": "1"}, single, 10001},
+		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"track": "1"}, single, 1},
+		{"/lib/Author/1984/1984.m4b", "/lib/Author/1984", map[string]string{"tracknumber": "1/2"}, single, 1},
+		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"album": "Novel (Disc 1)"}, single, 10000},
+		{"/lib/Author/Novel/Disc 2/01.mp3", "/lib/Author/Novel", nil, single, 20000},
+	} {
+		probe := sdk.ParseProbe{Tags: tc.tags}
+		got, ok := p.ParseWithContext(tc.path, probe, tc.ctx)
+		reason := p.ContextRefusalReason(tc.path, probe, tc.ctx)
+		if !ok || reason != "" || got.Index != tc.index || got.PartGroup != tc.group {
+			t.Errorf("%s %v: got %+v, ok=%v reason=%q; want index %d in %q", tc.path, tc.tags, got, ok, reason, tc.index, tc.group)
+		}
+	}
+}
+
+func TestBareNumericTitleFalsePositiveGuards(t *testing.T) {
+	p := New()
+
+	const authorDir = "/lib/audiobooks/George Orwell"
+	for _, tc := range []struct {
+		name, authorKey, album, track string
+		index, end                    int
+		group                         string
+	}{
+		{"matching album", "album_artist", "1984", "", 0, 0, ""},
+		{"artist fallback and invalid track", "artist", "1984", "0/5", 0, 0, ""},
+		{"explicit track wins", "album_artist", "1984", "3/5", 3, 5, authorDir},
+		{"different album retains filename ordinal", "album_artist", "Collected Works", "", 1984, 0, authorDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := p.Parse(authorDir+"/1984.m4b", sdk.ParseProbe{
+				Tags: map[string]string{tc.authorKey: "George Orwell", "album": tc.album, "track": tc.track},
+			})
+			if !ok || got.Title != tc.album || got.Index != tc.index || got.IndexEnd != tc.end || got.PartGroup != tc.group {
+				t.Fatalf("Parse = %+v, ok=%v; want title %q, index %d/%d, group %q", got, ok, tc.album, tc.index, tc.end, tc.group)
+			}
+		})
+	}
+
+	t.Run("flat author folder preserves bare numeric title", func(t *testing.T) {
+		got, ok := p.Parse("/lib/audiobooks/George Orwell/1984.m4b", sdk.ParseProbe{
+			Tags: map[string]string{"album_artist": "George Orwell"},
+		})
+		if !ok {
+			t.Fatal("Parse returned ok=false, want true")
+		}
+		if got.Title != "1984" {
+			t.Errorf("Title = %q, want %q", got.Title, "1984")
+		}
+		if got.Index != 0 || got.PartGroup != "" {
+			t.Errorf("Index=%d PartGroup=%q, want 0 and empty", got.Index, got.PartGroup)
+		}
+	})
+
+	t.Run("single-file book matching folder clears false ordinal", func(t *testing.T) {
+		cases := []struct {
+			path string
+			want string
+		}{
+			{"1984.m4b", "1984"},
+			{"/lib/audiobooks/George Orwell/1984/1984.m4b", "1984"},
+			{"/lib/audiobooks/Gabriel Garcia Marquez/100 Years of Solitude/100 Years of Solitude.mp3", "100 Years of Solitude"},
+		}
+		for _, tc := range cases {
+			got, ok := p.ParseWithContext(tc.path, sdk.ParseProbe{}, sdk.ParseContext{
+				DirectoryMediaFileCount: sdk.DirectoryMediaFileCountSingle,
+			})
+			if !ok {
+				t.Fatalf("ParseWithContext(%q) returned ok=false", tc.path)
+			}
+			if got.Title != tc.want {
+				t.Errorf("ParseWithContext(%q).Title = %q, want %q", tc.path, got.Title, tc.want)
+			}
+			if got.Index != 0 || got.PartGroup != "" {
+				t.Errorf("ParseWithContext(%q) Index=%d PartGroup=%q, want 0 and empty", tc.path, got.Index, got.PartGroup)
+			}
+		}
+	})
+
+	t.Run("single-file book matching folder is stable between tagged and untagged scans", func(t *testing.T) {
+		single := sdk.ParseContext{DirectoryMediaFileCount: sdk.DirectoryMediaFileCountSingle}
+		path := "/lib/Author/1984/1984.m4b"
+		tagged, okTagged := p.ParseWithContext(path, sdk.ParseProbe{
+			Tags: map[string]string{"track": "1984"},
+		}, single)
+		bare, okBare := p.ParseWithContext(path, sdk.ParseProbe{}, single)
+		if !okTagged || !okBare {
+			t.Fatalf("ParseWithContext(%q) okTagged=%v okBare=%v, want both true", path, okTagged, okBare)
+		}
+		if tagged.Title != bare.Title || tagged.PartGroup != bare.PartGroup || tagged.Index != bare.Index || tagged.IndexEnd != bare.IndexEnd {
+			t.Fatalf("tagged = %+v, bare = %+v, want identical title, PartGroup, Index, and IndexEnd", tagged, bare)
+		}
+		if bare.Title != "1984" || bare.Index != 0 || bare.IndexEnd != 0 || bare.PartGroup != "" {
+			t.Fatalf("bare = %+v, want Title=%q, Index=0, IndexEnd=0, PartGroup=\"\"", bare, "1984")
+		}
+	})
+}
