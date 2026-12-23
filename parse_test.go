@@ -728,6 +728,31 @@ func TestParseMediaFieldsExtraTags(t *testing.T) {
 	}
 }
 
+func TestDelegatedPartGrouping(t *testing.T) {
+	p := New()
+	multi := sdk.ParseContext{DirectoryMediaFileCount: sdk.DirectoryMediaFileCountMultiple}
+	single := sdk.ParseContext{DirectoryMediaFileCount: sdk.DirectoryMediaFileCountSingle}
+	for _, tc := range []struct {
+		path, group string
+		tags        map[string]string
+		ctx         sdk.ParseContext
+		index       int
+	}{
+		{"/lib/Flea/01.mp3", "/lib/Flea", map[string]string{"album_artist": "Flea"}, multi, 1},
+		{"/lib/Flea/02.mp3", "/lib/Flea", map[string]string{"artist": "Flea", "album": "02"}, multi, 2},
+		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"disc": "1", "track": "1"}, single, 10001},
+		{"/lib/Author/Novel/Novel.m4b", "/lib/Author/Novel", map[string]string{"album": "Novel (Disc 1)"}, single, 10000},
+		{"/lib/Author/Novel/Disc 2/01.mp3", "/lib/Author/Novel", nil, single, 20000},
+	} {
+		probe := sdk.ParseProbe{Tags: tc.tags}
+		got, ok := p.ParseWithContext(tc.path, probe, tc.ctx)
+		reason := p.ContextRefusalReason(tc.path, probe, tc.ctx)
+		if !ok || reason != "" || got.Index != tc.index || got.PartGroup != tc.group {
+			t.Errorf("%s %v: got %+v, ok=%v reason=%q; want index %d in %q", tc.path, tc.tags, got, ok, reason, tc.index, tc.group)
+		}
+	}
+}
+
 func TestBareNumericTitleFalsePositiveGuards(t *testing.T) {
 	p := New()
 
@@ -772,6 +797,7 @@ func TestBareNumericTitleFalsePositiveGuards(t *testing.T) {
 			path string
 			want string
 		}{
+			{"1984.m4b", "1984"},
 			{"/lib/audiobooks/George Orwell/1984/1984.m4b", "1984"},
 			{"/lib/audiobooks/Gabriel Garcia Marquez/100 Years of Solitude/100 Years of Solitude.mp3", "100 Years of Solitude"},
 		}

@@ -2,6 +2,7 @@ package audiobook
 
 import (
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -60,25 +61,16 @@ func (Scorer) Score(candidate sdk.Candidate, parsed sdk.ParsedMedia) float64 {
 	weightedSum := titleWeight * title
 	corroborated := false
 
-	if author := strings.TrimSpace(parsed.Hints["author"]); author != "" {
-		if candSummary := strings.TrimSpace(candidate.Summary); candSummary != "" {
-			candText := candSummary + " " + candidate.Title
-			totalWeight += authorWeight
-			weightedSum += authorWeight * personMentionScore(author, candText)
-			corroborated = true
-		} else if titleAuthor := personMentionScore(author, candidate.Title); titleAuthor > 0 {
-			totalWeight += authorWeight
-			weightedSum += authorWeight * titleAuthor
-			corroborated = true
-		}
+	if score, available := creditScore(parsed.Hints["author"], candidate.Summary, candidate.Title, pairedByline, authorCredit); available {
+		totalWeight += authorWeight
+		weightedSum += authorWeight * score
+		corroborated = true
 	}
 
-	if narrator := strings.TrimSpace(parsed.Hints["narrator"]); narrator != "" {
-		if candSummary := strings.TrimSpace(candidate.Summary); candSummary != "" {
-			totalWeight += narratorWeight
-			weightedSum += narratorWeight * personMentionScore(narrator, candSummary)
-			corroborated = true
-		}
+	if score, available := creditScore(parsed.Hints["narrator"], candidate.Summary, "", narratorCredit); available {
+		totalWeight += narratorWeight
+		weightedSum += narratorWeight * score
+		corroborated = true
 	}
 
 	if parsed.Year != 0 {
@@ -175,6 +167,31 @@ func titleScore(parsedTitle, candTitle string) float64 {
 		return containmentScore
 	}
 	return jaccardTokens(strings.Fields(a), strings.Fields(b))
+}
+
+var (
+	// A bare "By" can start a plot sentence. Only treat it as a byline
+	// when followed by a narrator credit.
+	authorCredit   = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:author:|written by)\s+([^\n;]+)`)
+	pairedByline   = regexp.MustCompile(`(?im)^\s*by\s+(.+?)[.;]\s*(?:narrator:|narrated by|read by)\s+`)
+	narratorCredit = regexp.MustCompile(`(?im)(?:^|[.;])\s*(?:narrator:|narrated by|read by)\s+([^\n;]+)`)
+)
+
+// Candidate has no structured credits. Only a labelled credit can conflict;
+// ordinary prose and the title can corroborate a name but cannot rule it out.
+func creditScore(person, summary, title string, labels ...*regexp.Regexp) (float64, bool) {
+	if strings.TrimSpace(person) == "" {
+		return 0, false
+	}
+	for _, label := range labels {
+		if match := label.FindStringSubmatch(summary); match != nil {
+			return personMentionScore(person, match[1]), true
+		}
+	}
+	if personMentionScore(person, summary) == 1 || personMentionScore(person, title) == 1 {
+		return 1, true
+	}
+	return 0, false
 }
 
 func personMentionScore(person, candidateText string) float64 {

@@ -2,6 +2,7 @@ package audiobook_test
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	sdk "github.com/beamfall/plugin-sdk"
@@ -100,6 +101,52 @@ func TestScoreConformance(t *testing.T) {
 			Want:           1.0,
 		},
 	})
+}
+
+func TestParsedScoringHints(t *testing.T) {
+	p := audiobook.New()
+	const path = "/lib/Dune [B000000000]/01.m4b"
+	probe := sdk.ParseProbe{Tags: map[string]string{
+		"album": "Dune", "album_artist": "Frank Herbert", "artist": "Other", "composer": "Simon Vance",
+		"isbn": "978-0-441-17271-9", "----:com.apple.itunes:asin": "B002V1OF70",
+	}}
+	file, ok := p.Parse(path, probe)
+	group, reason, handled := p.ParseDirectory("/lib/Dune [B000000000]", map[string]sdk.ParseProbe{
+		path: probe, "/lib/Dune [B000000000]/02.m4b": {},
+	}, false)
+	if !ok || !handled || reason != "" {
+		t.Fatalf("ok=%v handled=%v reason=%q", ok, handled, reason)
+	}
+	for _, parsed := range []sdk.ParsedMedia{file, group[path]} {
+		if err := sdk.ValidateParseHints(parsed); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]string{"author": "Frank Herbert", "narrator": "Simon Vance", "isbn": "978-0-441-17271-9", "asin": "B002V1OF70"} {
+			if parsed.Hints[key] != want {
+				t.Errorf("%s: got hints %v, want %q", key, parsed.Hints, want)
+			}
+		}
+		for _, id := range []string{"isbn:9780441172719", "asin:B002V1OF70"} {
+			if got := audiobook.NewScorer().Score(sdk.Candidate{Title: "Dune Deluxe", ID: id}, parsed); got != 1 {
+				t.Errorf("%s score=%v", id, got)
+			}
+		}
+	}
+	probe.Tags["album_artist"] = strings.Repeat("é", 129)
+	file, _ = p.Parse(path, probe)
+	if sdk.ValidateParseHints(file) != nil || file.Hints["author"] != "" || file.Hints["asin"] != "B002V1OF70" {
+		t.Fatalf("oversize hint handling: %v", file.Hints)
+	}
+	file, _ = p.Parse(path, sdk.ParseProbe{Tags: map[string]string{
+		"author": "Frank Herbert", "narrator": "Simon Vance", "composer": "Other", "audible_asin": "B002V1OF70",
+	}})
+	if file.Hints["asin"] != "B002V1OF70" || file.Hints["narrator"] != "Simon Vance" {
+		t.Fatalf("tag precedence: %v", file.Hints)
+	}
+	cand := sdk.Candidate{Title: file.Title, Summary: "Author: Another Writer\nNarrator: Simon Vance"}
+	if got := audiobook.NewScorer().Score(cand, file); got >= audiobook.AutoApplyThreshold {
+		t.Fatalf("conflicting author score = %v, want manual review", got)
+	}
 }
 
 func TestScorerAudiobookSignals(t *testing.T) {
@@ -209,6 +256,18 @@ func TestScorerAudiobookSignals(t *testing.T) {
 		got := scorer.Score(cand, parsed)
 		if math.IsNaN(got) || got != 1.0 {
 			t.Fatalf("Score = %v, want 1.0", got)
+		}
+	})
+
+	t.Run("plot summaries provide no conflicting credits", func(t *testing.T) {
+		parsed := sdk.ParsedMedia{Title: "Dune", Year: 1965, Hints: map[string]string{
+			"author": "Frank Herbert", "narrator": "Simon Vance",
+		}}
+		for _, summary := range []string{"A desert planet is torn by war.", "Simon travels to a remote world.", "By day the desert burns.", "By Christmas the city has fallen.", "By Frank Herbert. A desert planet is torn by war."} {
+			cand := sdk.Candidate{Title: parsed.Title, Year: parsed.Year, Summary: summary}
+			if got := scorer.Score(cand, parsed); got != 1 {
+				t.Errorf("Score(%q) = %v, want 1", summary, got)
+			}
 		}
 	})
 

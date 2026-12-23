@@ -147,6 +147,7 @@ func TestParseConformance(t *testing.T) {
 			Want: sdk.ParsedMedia{
 				Title: "Elantris",
 				Class: audiobook.ClassAudiobook,
+				Hints: map[string]string{"author": "Brandon Sanderson"},
 			},
 			WantOK: true,
 		},
