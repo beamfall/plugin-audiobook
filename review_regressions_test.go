@@ -369,3 +369,112 @@ func TestNormalizeDocumentMarkdownFenceScriptAcrossParagraphs(t *testing.T) {
 		}
 	}
 }
+
+// Tapes order their files whatever follows the tape number in the names.
+func TestTapeStemsOrderParts(t *testing.T) {
+	const dir = "/lib/A/Dune"
+	for _, tc := range []struct {
+		names  [4]string
+		tracks [4]string
+	}{
+		{names: [4]string{"Dune Tape 1 Chapter 1", "Dune Tape 1 Chapter 2", "Dune Tape 2 Chapter 1", "Dune Tape 2 Chapter 2"}},
+		{names: [4]string{"Dune Tape 1 Track 01", "Dune Tape 1 Track 02", "Dune Tape 2 Track 01", "Dune Tape 2 Track 02"}},
+		{names: [4]string{"01 Dune Tape 1 Opening", "02 Dune Tape 1 Desert", "01 Dune Tape 2 Water", "02 Dune Tape 2 Ending"}},
+		{
+			names:  [4]string{"Dune Tape 1 Opening", "Dune Tape 1 Desert", "Dune Tape 2 Water", "Dune Tape 2 Ending"},
+			tracks: [4]string{"1", "2", "1", "2"},
+		},
+		{
+			names:  [4]string{"Dune Tape 1 Side A", "Dune Tape 1 The End", "Dune Tape 2 Side A", "Dune Tape 2 The End"},
+			tracks: [4]string{"1", "2", "1", "2"},
+		},
+	} {
+		probes := map[string]sdk.ParseProbe{}
+		for i, name := range tc.names {
+			probe := sdk.ParseProbe{}
+			if tc.tracks[i] != "" {
+				probe.Tags = map[string]string{"track": tc.tracks[i]}
+			}
+			probes[dir+"/"+name+".mp3"] = probe
+		}
+		got, refusal, _ := New().ParseDirectory(dir, probes, false)
+		last := 0
+		for i, name := range tc.names {
+			path := dir + "/" + name + ".mp3"
+			if got[path].Index != i+1 || got[path].Title != "Dune" || refusal != "" {
+				t.Errorf("%q: %+v, refusal %q, want part %d", name, got[path], refusal, i+1)
+			}
+			// Beside disc folders each file is parsed on its own.
+			single, _ := New().ParseWithContext(path, probes[path], sdk.ParseContext{DirectoryMediaFileCount: sdk.DirectoryMediaFileCountMultiple})
+			if single.Index <= last {
+				t.Errorf("%q alone: index %d after %d", name, single.Index, last)
+			}
+			last = single.Index
+		}
+	}
+}
+
+// A tape in a book's title is not a disc.
+func TestTapeTitleStaysWhole(t *testing.T) {
+	got, _ := New().Parse("/lib/Jane Roe/The Tape 1 Mystery.mp3", sdk.ParseProbe{Tags: map[string]string{"artist": "Jane Roe"}})
+	if got.Title != "The Tape 1 Mystery" || got.Index != 0 {
+		t.Errorf("flat title: %+v", got)
+	}
+	// A chapter after the number makes it a tape, in every layout.
+	got, _ = New().Parse("/lib/Jane Roe/Dune Tape 2 Chapter 3.mp3", sdk.ParseProbe{Tags: map[string]string{"artist": "Jane Roe"}})
+	if got.Title != "Dune" || got.Index != 2*discStride+3 {
+		t.Errorf("flat chapter: %+v", got)
+	}
+	const dir = "/lib/Jane Roe/The Tape 1 Mystery"
+	parts, _, _ := New().ParseDirectory(dir, map[string]sdk.ParseProbe{
+		dir + "/The Tape 1 Mystery 01.mp3": {}, dir + "/The Tape 1 Mystery 02.mp3": {},
+	}, false)
+	for path, part := range parts {
+		if part.Title != "The Tape 1 Mystery" {
+			t.Errorf("%q: %+v", path, part)
+		}
+	}
+}
+
+// The folder drops a title's trailing dots; the file name keeps them.
+func TestPresetDottedTitles(t *testing.T) {
+	for path, title := range map[string]string{
+		"/Books/Voltaire/Voltaire - Who/Who..mp3":                                  "Who.",
+		"/Books/Voltaire/Voltaire - Wait/Wait....mp3":                              "Wait...",
+		"/Books/Voltaire/Voltaire - Who/Who. - Part 01.mp3":                        "Who.",
+		"/Books/Voltaire/Series - Tales/02 - Voltaire - Who/Who..mp3":              "Who.",
+		"/Books/Voltaire/Voltaire - Who. (1999)/Who..mp3":                          "Who.",
+		"/Books/Unknown Author/Who/Who..mp3":                                       "Who.",
+		"/Books/Voltaire/Voltaire - Who (Read by Jane Roe)/Who.mp3":                "Who",
+		"/Books/Robert Downey, Jr/Robert Downey, Jr. - Who/Who. - Part 02.mp3":     "Who.",
+		"/Books/Voltaire/Voltaire - Dune - Messiah/Dune - Messiah. - Part 001.mp3": "Dune - Messiah.",
+	} {
+		got, ok := generatedBook(path)
+		if !ok || got.Title != title {
+			t.Errorf("%q: %+v, %v, want title %q", path, got, ok, title)
+		}
+	}
+	if _, ok := generatedBook("/Books/Voltaire/Voltaire - Who/Whom..mp3"); ok {
+		t.Error("another title matched the folder")
+	}
+}
+
+// A narrator's own brackets do not end the preset's group.
+func TestPresetNarratorBrackets(t *testing.T) {
+	for suffix, want := range map[string][]string{
+		"(Read by John (Jack) Smith)":                {"John (Jack) Smith"},
+		"(1999) (Read by John (Jack) Smith)":         {"John (Jack) Smith"},
+		"(Read by John Smith (Jack))":                {"John Smith (Jack)"},
+		"(Read by John (Jack) Smith; Jane [J.] Doe)": {"John (Jack) Smith", "Jane [J.] Doe"},
+		"(Read by Simon Vance)":                      {"Simon Vance"},
+	} {
+		path := "/Books/Jane Roe/Jane Roe - Who " + suffix + "/Who.mp3"
+		got, ok := generatedBook(path)
+		if !ok || got.Title != "Who" || !slices.Equal(got.Narrators, want) || (got.Year == 1999) != strings.Contains(suffix, "1999") {
+			t.Errorf("%q: %+v, %v", path, got, ok)
+		}
+		if fields := New().ParseMediaFields(path, sdk.ParseProbe{}); !slices.Contains(fields, sdk.ParsedTextField{Name: "narrator", Text: strings.Join(want, ", ")}) {
+			t.Errorf("%q: fields %+v, want narrator %q", path, fields, want)
+		}
+	}
+}

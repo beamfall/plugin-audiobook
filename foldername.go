@@ -343,7 +343,7 @@ func authorKey(s string) string {
 
 var (
 	rePresetPart     = regexp.MustCompile(` - Part \d{2,}$`)
-	rePresetSuffix   = regexp.MustCompile(`^(?: \(\d{4}\))?(?: \(Read by .+\))?$`)
+	rePresetSuffix   = regexp.MustCompile(`^(?: \((\d{4})\))?(?: \(Read by (.+)\))?$`)
 	rePresetPosition = regexp.MustCompile(`^\d{2,}(?:\.\d+)? - `)
 )
 
@@ -392,12 +392,25 @@ func presetBook(dir, path string) (folderName, bool) {
 			}
 		}
 		for _, title := range []string{stem, rePresetPart.ReplaceAllString(stem, "")} {
-			suffix, ok := strings.CutPrefix(rest, title)
-			if ok && title != "" && rePresetSuffix.MatchString(suffix) {
-				out.Title = title
-				out.takeGroups(suffix)
-				return out, true
+			if title == "" {
+				continue
 			}
+			suffix, ok := strings.CutPrefix(rest, title)
+			if !ok && rest == strings.TrimRight(title, ". ") {
+				// A folder ending in the title loses its trailing dots.
+				suffix, ok = "", true
+			}
+			group := rePresetSuffix.FindStringSubmatch(suffix)
+			if !ok || group == nil {
+				continue
+			}
+			out.Title = title
+			out.Year = atoi(group[1])
+			// The narrator text is exact, brackets included.
+			for _, entry := range parsePeople(group[2], RoleNarrator) {
+				out.Narrators = append(out.Narrators, entry.name)
+			}
+			return out, true
 		}
 	}
 	return folderName{}, false

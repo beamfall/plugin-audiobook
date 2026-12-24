@@ -88,10 +88,11 @@ var (
 	reTrailingDisc        = regexp.MustCompile(`(?i)(?:^|\s*[,\-–—]\s*|\s+)(?:disc|disk|cd|tape)[ ._-]*0*([1-9]\d{0,2})\s*$`)
 	reInlineDisc          = regexp.MustCompile(`(?i)(?:^|[ ._/-]+)(?:disc|disk|cd|tape)[ ._-]*0*([1-9]\d{0,2})(?:$|[ ._/-]+)`)
 	// "tape" between plain words, as in "The Tape 1 Mystery", is part of the
-	// title. Every other inline marker numbers a disc, "Tape 1 Side A" and
-	// "Tape 1 of 2" included.
-	reTapeInTitle      = regexp.MustCompile(`(?i)^[\pL\pN] +tape *\d{1,3} +(\pL+)`)
-	reTapeNumber       = regexp.MustCompile(`(?i)\btape *0*[1-9]\d{0,2}\b`)
+	// title. Every other inline marker numbers a disc, those that
+	// reTapeSection finds ("Tape 1 Side A", "Tape 1 Chapter 2") included.
+	reTapeInTitle      = regexp.MustCompile(`(?i)^[\pL\pN] +tape *\d{1,3} +\pL`)
+	reTapeSection      = regexp.MustCompile(`(?i)^[\pL\pN] +tape *\d{1,3} +(?:(?:side|of)\b|(?:part|chapter|track|pt|ch)[ ._-]*\d)`)
+	reTapeNumber       = regexp.MustCompile(`(?i)\btape *0*([1-9]\d{0,2})\b`)
 	reLeadingDiscOnly  = regexp.MustCompile(`(?i)^(?:disc|disk|cd|tape)[ ._-]*0*[1-9]\d{0,2}(?:\b|_)`)
 	reTrailingStemPart = regexp.MustCompile(`(?i)(?:(?:\s*[-–—]\s*|\s+)(?:part|chapter|disc|disk|cd|pt|ch)[ ._-]*\d{1,4}|\s*[-–—]\s*\d{1,3})\s*$`)
 	// A series-position folder segment: "Series Name 03", "Series Name #4",
@@ -152,6 +153,11 @@ func parseFile(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk
 	effDisc := effectiveDisc(disc, stem, tags)
 	_, fnDiscOrd, hasFnDisc := parseFilenameDiscTrack(stem)
 	stemClean, _ := stripAndExtractDisc(stem)
+	// A numbered part of several files is ordered by its tape even where the
+	// tape reads as part of a title: a title gives every part the same number.
+	if effDisc == 0 && context.DirectoryMediaFileCount != sdk.DirectoryMediaFileCountSingle && numberedPart(stem, tags) {
+		_, effDisc = stemTape(stem)
+	}
 	author := tagValue(tags, "album_artist", "artist")
 
 	_, parsed.Sequence = seriesFromFolder(path)
@@ -478,6 +484,7 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		ord      int
 	}
 	entries := make([]entry, 0, len(paths))
+	tapes := directoryTapes(paths)
 	distinctDiscs := map[int]struct{}{}
 	for _, path := range paths {
 		base := filepath.Base(path)
@@ -487,6 +494,9 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		_, albumDisc := cleanAlbumAndDisc(albums[path], "", "")
 		fnDisc, fnDiscOrd, hasFnDisc := parseFilenameDiscTrack(stem)
 		_, stemDisc := stripAndExtractDisc(stem)
+		if stemDisc == 0 {
+			stemDisc = tapes[path]
+		}
 		effDisc := dt
 		if effDisc == 0 {
 			effDisc = albumDisc
@@ -736,6 +746,50 @@ func directoryAlbums(paths []string, probes map[string]sdk.ParseProbe) map[strin
 		}
 	}
 	return albums
+}
+
+// directoryTapes returns the tape number of each file whose name differs from a
+// sibling's in that number, comparing the text before it. Such numbers order
+// the files whatever words follow them.
+func directoryTapes(paths []string) map[string]int {
+	tapes, first, differs := map[string]int{}, map[string]int{}, map[string]bool{}
+	prefix := func(path string) (string, int) {
+		return stemTape(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	}
+	for _, path := range paths {
+		before, tape := prefix(path)
+		if tape == 0 {
+			continue
+		}
+		if first[before] == 0 {
+			first[before] = tape
+		}
+		differs[before] = differs[before] || first[before] != tape
+	}
+	for _, path := range paths {
+		if before, tape := prefix(path); differs[before] {
+			tapes[path] = tape
+		}
+	}
+	return tapes
+}
+
+// stemTape returns the first tape number in a file name and the text before
+// it, without the file's own leading number.
+func stemTape(stem string) (before string, tape int) {
+	name := strings.ToLower(cleanName(stripLeadingOrdinal(stem)))
+	loc := reTapeNumber.FindStringSubmatchIndex(name)
+	if loc == nil {
+		return "", 0
+	}
+	return name[:loc[0]], atoi(name[loc[2]:loc[3]])
+}
+
+// numberedPart reports whether a track tag or the file name numbers the file.
+func numberedPart(stem string, tags map[string]string) bool {
+	track, _ := trackTag(tags)
+	return track != "" || reTrailingPartOrdinal.MatchString(stem) ||
+		!reLeadingDiscOnly.MatchString(stem) && reLeadingOrdinal.MatchString(stem)
 }
 
 func mergedDirectoryTags(paths []string, probes map[string]sdk.ParseProbe) map[string]string {
@@ -1105,8 +1159,7 @@ func inlineDisc(s string) []int {
 			loc[i] += from
 		}
 		_, size := utf8.DecodeLastRuneInString(s[:loc[0]])
-		m := reTapeInTitle.FindStringSubmatch(s[loc[0]-size:])
-		if m == nil || strings.EqualFold(m[1], "side") || strings.EqualFold(m[1], "of") {
+		if at := s[loc[0]-size:]; !reTapeInTitle.MatchString(at) || reTapeSection.MatchString(at) {
 			return loc
 		}
 		from = loc[3]
