@@ -233,10 +233,13 @@ func TestEditionFolderReadsOuterSidecar(t *testing.T) {
 
 func TestTapeNumbersGroupOneBook(t *testing.T) {
 	const dir = "/lib/Frank Herbert/Dune"
-	for _, albums := range [][2]string{
-		{"Dune Tape 1 Side A", "Dune Tape 2 Side A"},
-		{"Dune Tape 1 of 2", "Dune Tape 2 of 2"},
-		{"Dune Tape 1 The Desert", "Dune Tape 2 The Desert"},
+	for _, albums := range [][3]string{
+		{"Dune Tape 1 Side A", "Dune Tape 2 Side A", "Dune Side A"},
+		{"Dune Tape 1 of 2", "Dune Tape 2 of 2", "Dune of 2"},
+		{"Dune Tape 1 The Desert", "Dune Tape 2 The Desert", "Dune The Desert"},
+		{"Dune (Tape 1)", "Dune (Tape 2)", "Dune"},
+		{"Dune [Tape 1] Desert", "Dune [Tape 2] Desert", "Dune Desert"},
+		{"Dune Tape 1", "Dune Tape 2", "Dune"},
 	} {
 		// The names sort against the tapes, so only the tape orders them.
 		first, second := dir+"/b.mp3", dir+"/a.mp3"
@@ -244,7 +247,7 @@ func TestTapeNumbersGroupOneBook(t *testing.T) {
 			first:  {Tags: map[string]string{"album": albums[0]}},
 			second: {Tags: map[string]string{"album": albums[1]}},
 		}, false)
-		if !handled || refusal != "" || got[first].Index != 1 || got[second].Index != 2 || got[first].Title != got[second].Title {
+		if !handled || refusal != "" || got[first].Index != 1 || got[second].Index != 2 || got[first].Title != albums[2] || got[second].Title != albums[2] {
 			t.Errorf("%q: refusal %q, %+v", albums, refusal, got)
 		}
 	}

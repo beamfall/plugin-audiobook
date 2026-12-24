@@ -730,7 +730,9 @@ func directoryAlbums(paths []string, probes map[string]sdk.ParseProbe) map[strin
 	}
 	if len(distinct) > 1 && len(masked) == 1 {
 		for path, album := range albums {
-			albums[path] = reTapeNumber.ReplaceAllString(album, "[$0]")
+			if _, disc := cleanAlbumAndDisc(album, "", ""); disc == 0 {
+				albums[path] = reTapeNumber.ReplaceAllString(album, "[$0]")
+			}
 		}
 	}
 	return albums
