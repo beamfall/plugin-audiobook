@@ -2,6 +2,7 @@ package audiobook
 
 import (
 	"html"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -171,7 +172,11 @@ func bookCredits(lookup map[string]string, folder folderName) []HydrationRelatio
 	if firstTag(lookup, "narrator", "composer") == "" && len(folder.Narrators) > 0 {
 		lookup["narrator"] = strings.Join(folder.Narrators, "; ")
 	}
-	return credits(lookup)
+	var confirmed []string
+	if folder.Preset {
+		confirmed = folder.Authors
+	}
+	return credits(lookup, confirmed)
 }
 
 // The template resolver cannot select credited-on by role. Persist only the
@@ -406,7 +411,11 @@ type credit struct {
 	roles []string
 }
 
-func credits(tags map[string]string) []HydrationRelation {
+// credits maps the person tags to one credit per person. Rips list the narrator
+// among the authors and repeat them as composer, so such an author is dropped
+// unless the author tag or confirmedAuthors names them, a different narrator is
+// tagged, or no other author would remain.
+func credits(tags map[string]string, confirmedAuthors []string) []HydrationRelation {
 	composerEntries := parsePeople(tags["composer"], RoleNarrator)
 	composerKeys := personKeySet(composerEntries)
 	narratorEntries := parsePeople(tags["narrator"], RoleNarrator)
@@ -423,11 +432,19 @@ func credits(tags map[string]string) []HydrationRelation {
 			authorEntries = tagAuthorEntries
 		}
 	}
-	if len(narratorEntries) == 0 && len(composerKeys) > 0 && hasPersonOutsideSet(authorEntries, composerKeys) {
+	readers := composerKeys
+	if len(narratorEntries) > 0 {
+		readers = personKeySet(narratorEntries)
+		maps.DeleteFunc(readers, func(key string, _ bool) bool { return !composerKeys[key] })
+	}
+	if hasPersonOutsideSet(authorEntries, readers) {
 		tagAuthorKeys := personKeySet(tagAuthorEntries)
+		for _, name := range confirmedAuthors {
+			tagAuthorKeys[foldKey(name)] = true
+		}
 		filtered := authorEntries[:0]
 		for _, entry := range authorEntries {
-			if entry.role == RoleAuthor && composerKeys[foldKey(entry.name)] && !tagAuthorKeys[foldKey(entry.name)] {
+			if entry.role == RoleAuthor && readers[foldKey(entry.name)] && !tagAuthorKeys[foldKey(entry.name)] {
 				continue
 			}
 			filtered = append(filtered, entry)

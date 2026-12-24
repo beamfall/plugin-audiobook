@@ -24,6 +24,8 @@ type folderName struct {
 	ISBN      string
 	// Abridged is "abridged", "unabridged" or "" when the name does not say.
 	Abridged string
+	// Preset marks the naming presets' layout, whose author text is exact.
+	Preset bool
 }
 
 var (
@@ -352,10 +354,15 @@ const unknownAuthorFolder = "Unknown Author"
 // repeat marks where the title starts and ends, so a title holding " - " (as
 // "Dune: Messiah" renders) is not split into title and subtitle.
 func generatedBook(path string) (folderName, bool) {
-	dir, disc := bookDir(filepath.Dir(path))
+	dir, disc := bookDir(path)
 	if disc > 0 {
 		return folderName{}, false
 	}
+	return presetBook(dir, path)
+}
+
+// presetBook matches the file name of path against one book folder.
+func presetBook(dir, path string) (folderName, bool) {
 	name, parent := filepath.Base(dir), filepath.Dir(dir)
 	series := strings.HasPrefix(filepath.Base(parent), seriesFolderPrefix)
 	if series {
@@ -368,17 +375,21 @@ func generatedBook(path string) (folderName, bool) {
 	}
 	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	for _, rest := range names {
-		var out folderName
+		out := folderName{Preset: true}
 		if author != unknownAuthorFolder {
 			after, ok := strings.CutPrefix(rest, author)
 			if !ok {
 				continue
 			}
 			// A folder loses the trailing dot of "Jr."; the prefix keeps it.
-			if rest, ok = strings.CutPrefix(strings.TrimLeft(after, "."), " - "); !ok {
+			undotted := strings.TrimLeft(after, ".")
+			exact := rest[:len(rest)-len(undotted)]
+			if rest, ok = strings.CutPrefix(undotted, " - "); !ok {
 				continue
 			}
-			out.Authors = splitFolderAuthors(author)
+			for _, entry := range parsePeople(exact, RoleAuthor) {
+				out.Authors = append(out.Authors, entry.name)
+			}
 		}
 		for _, title := range []string{stem, rePresetPart.ReplaceAllString(stem, "")} {
 			suffix, ok := strings.CutPrefix(rest, title)
@@ -398,7 +409,30 @@ func folderEvidence(path string, tags map[string]string) folderName {
 	if book, ok := generatedBook(path); ok {
 		return book
 	}
-	dir, _ := bookDir(filepath.Dir(path))
+	dir, _ := bookDir(path)
 	_, sequence := seriesFromFolder(path)
-	return parseFolderName(filepath.Base(dir), tagValue(tags, "album_artist", "artist", "author"), bookParentFolder(dir, sequence))
+	author, parent := tagValue(tags, "album_artist", "artist", "author"), bookParentFolder(dir, sequence)
+	out := parseFolderName(filepath.Base(dir), author, parent)
+	if work := workDir(dir); work != dir {
+		out.fillFrom(parseFolderName(filepath.Base(work), author, parent))
+	}
+	return out
+}
+
+// fillFrom takes from the title folder what an edition folder does not say.
+func (out *folderName) fillFrom(work folderName) {
+	if len(out.Authors) == 0 {
+		out.Authors = work.Authors
+	}
+	if len(out.Narrators) == 0 {
+		out.Narrators = work.Narrators
+	}
+	if out.Series == "" && out.Sequence == "" {
+		out.Series, out.Sequence = work.Series, work.Sequence
+	}
+	if out.Year == 0 {
+		out.Year = work.Year
+	}
+	out.ASIN = firstNonEmpty(out.ASIN, work.ASIN)
+	out.ISBN = firstNonEmpty(out.ISBN, work.ISBN)
 }

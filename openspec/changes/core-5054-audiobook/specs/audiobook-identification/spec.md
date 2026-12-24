@@ -21,3 +21,11 @@ The plugin SHALL retain directory year and identifier evidence, protect explicit
 #### Scenario: An export is a directory
 - **WHEN** the importer opens the export
 - **THEN** it rejects the input before decoding
+
+#### Scenario: A renamed book is scanned without tags
+- **WHEN** a file carries the name a naming preset gave it, whatever the author's name looks like
+- **THEN** its title, author, year and sidecar read back unchanged
+
+#### Scenario: An edition has its own folder
+- **WHEN** an edition folder sits inside its title folder
+- **THEN** it stays a separate book and keeps the series, year and identifiers of the title folder

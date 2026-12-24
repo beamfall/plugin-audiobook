@@ -1,9 +1,12 @@
 package audiobook
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/beamfall/plugin-sdk"
 )
@@ -121,5 +124,231 @@ func TestOPFMarkupBesideWritebackFields(t *testing.T) {
 	}
 	if values.summary != "One\n\nTwo" || values.language != "en" || values.asin != "B0160EWT8K" || values.releaseDate != "1969-10-15" || values.abridged != "false" {
 		t.Errorf("values = %+v", values)
+	}
+}
+
+// An album_artist that lists the narrator beside the author credits the
+// narrator once, whether or not a narrator tag repeats the composer. Only a
+// source that names the person as an author keeps the author credit.
+func TestCreditsDropNarratorListedAsAuthor(t *testing.T) {
+	const preset = "/Books/Neil Gaiman; Terry Pratchett/Neil Gaiman; Terry Pratchett - Good Omens/Good Omens.m4b"
+	for _, tc := range []struct {
+		name, path string
+		tags       map[string]string
+		want       string
+	}{
+		{"narrator tag repeats composer", flatPath, map[string]string{
+			"album_artist": "Andy Weir, Ray Porter", "composer": "Ray Porter", "narrator": "Ray Porter",
+		}, "Andy Weir"},
+		{"artist repeats the list", flatPath, map[string]string{
+			"artist": "Andy Weir, Ray Porter", "composer": "Ray Porter", "narrator": "Ray Porter",
+		}, "Andy Weir"},
+		{"author tag confirms", flatPath, map[string]string{
+			"album_artist": "Neil Gaiman; Terry Pratchett", "author": "Neil Gaiman; Terry Pratchett",
+			"composer": "Neil Gaiman", "narrator": "Neil Gaiman",
+		}, "Neil Gaiman; Terry Pratchett"},
+		{"preset folder confirms", preset, map[string]string{
+			"album_artist": "Neil Gaiman; Terry Pratchett", "artist": "Neil Gaiman; Terry Pratchett",
+			"composer": "Neil Gaiman", "narrator": "Neil Gaiman",
+		}, "Neil Gaiman; Terry Pratchett"},
+		{"sole author narrates", flatPath, map[string]string{
+			"album_artist": "Tina Fey", "composer": "Tina Fey", "narrator": "Tina Fey",
+		}, "Tina Fey"},
+	} {
+		if got := authorNames(MapHydration(tc.tags, tc.path).Relations); got != tc.want {
+			t.Errorf("%s: authors = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// An edition folder inside its title folder is its own book, and still reads
+// the series, year and identifiers that only the outer folders carry.
+func TestEditionFolderKeepsOuterEvidence(t *testing.T) {
+	const root = "/lib/Brandon Sanderson/"
+	for _, tc := range []struct {
+		dir, sequence, asin string
+		year                int
+	}{
+		{root + "Mistborn 1/The Final Empire/The Final Empire (Unabridged)", "1", "", 0},
+		{root + "Mistborn 1/The Final Empire/The Final Empire Unabridged", "1", "", 0},
+		{root + "The Final Empire [B002UZN4GK] (2006)/The Final Empire (Unabridged)", "", "B002UZN4GK", 2006},
+		{root + "The Final Empire [B002UZN4GK] (2006)/The Final Empire (Unabridged) (2009)", "", "B002UZN4GK", 2009},
+	} {
+		check := func(got sdk.ParsedMedia) {
+			t.Helper()
+			if got.Title != "The Final Empire" || got.PartGroup != tc.dir || got.Sequence != tc.sequence ||
+				got.Year != tc.year || got.ProviderIDs["asin"] != tc.asin || got.Hints["asin"] != tc.asin {
+				t.Errorf("%s: %+v", tc.dir, got)
+			}
+		}
+		first, second := tc.dir+"/01.mp3", tc.dir+"/02.mp3"
+		one, _ := New().Parse(first, sdk.ParseProbe{})
+		check(one)
+		all, _, _ := New().ParseDirectory(tc.dir, map[string]sdk.ParseProbe{first: {}, second: {}}, false)
+		check(all[second])
+	}
+	relations := MapHydration(nil, root+"Mistborn 1/The Final Empire/The Final Empire (Unabridged)/01.mp3").Relations
+	assertCredit(t, relations, KindSeries, "Mistborn", AttributeSequence, "1")
+
+	for path, want := range map[string]string{
+		// The outer folder already names the edition.
+		"/lib/A/Dune (Unabridged)/Dune/01.mp3": "/lib/A/Dune (Unabridged)",
+		"/lib/A/Dune/Dune Abridged/01.mp3":     "/lib/A/Dune/Dune Abridged",
+		"/lib/A/Dune/Dune Unabridged/01.mp3":   "/lib/A/Dune/Dune Unabridged",
+	} {
+		if got, _ := bookDir(path); got != want {
+			t.Errorf("bookDir(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestEditionFolderReadsOuterSidecar(t *testing.T) {
+	title := filepath.Join(t.TempDir(), "Author", "Dune")
+	write := func(dir, name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full, short := filepath.Join(title, "Dune (Unabridged)"), filepath.Join(title, "Dune (Abridged)")
+	media := filepath.Join(full, "01.mp3")
+	write(title, sidecarMetadataJSON, `{"title":"Outer"}`)
+	write(full, "01.mp3", "")
+	if got := LocalSidecar(media); got.Title != "Outer" {
+		t.Errorf("lone edition: %+v, want the outer sidecar", got)
+	}
+	// Beside a second edition the outer sidecar could describe either one.
+	write(short, "01.mp3", "")
+	if got := LocalSidecar(media); got.Signature != "" {
+		t.Errorf("two editions: %+v, want no sidecar", got)
+	}
+	write(full, sidecarMetadataJSON, `{"title":"Inner"}`)
+	if got := LocalSidecar(media); got.Title != "Inner" {
+		t.Errorf("own sidecar: %+v", got)
+	}
+}
+
+func TestTapeNumbersGroupOneBook(t *testing.T) {
+	const dir = "/lib/Frank Herbert/Dune"
+	for _, albums := range [][2]string{
+		{"Dune Tape 1 Side A", "Dune Tape 2 Side A"},
+		{"Dune Tape 1 of 2", "Dune Tape 2 of 2"},
+		{"Dune Tape 1 The Desert", "Dune Tape 2 The Desert"},
+	} {
+		// The names sort against the tapes, so only the tape orders them.
+		first, second := dir+"/b.mp3", dir+"/a.mp3"
+		got, refusal, handled := New().ParseDirectory(dir, map[string]sdk.ParseProbe{
+			first:  {Tags: map[string]string{"album": albums[0]}},
+			second: {Tags: map[string]string{"album": albums[1]}},
+		}, false)
+		if !handled || refusal != "" || got[first].Index != 1 || got[second].Index != 2 || got[first].Title != got[second].Title {
+			t.Errorf("%q: refusal %q, %+v", albums, refusal, got)
+		}
+	}
+	// Different books stay in conflict.
+	_, refusal, _ := New().ParseDirectory(dir, map[string]sdk.ParseProbe{
+		dir + "/a.mp3": {Tags: map[string]string{"album": "The Tape 1 Mystery"}},
+		dir + "/b.mp3": {Tags: map[string]string{"album": "The Tape 2 Murders"}},
+	}, false)
+	if refusal != RefusalConflictingAlbumTags {
+		t.Errorf("different titles: refusal = %q", refusal)
+	}
+}
+
+func TestTapeTitleProtectsOnlyItsOwnSpan(t *testing.T) {
+	for raw, want := range map[string]struct {
+		title string
+		disc  int
+	}{
+		"The Tape 1 Mystery":                 {"The Tape 1 Mystery", 0},
+		"The Tape 1 Mystery CD2 Intro":       {"The Tape 1 Mystery Intro", 2},
+		"CD2 The Tape 1 Mystery":             {"The Tape 1 Mystery", 2},
+		"The Tape 1 Mystery - Disc 3 - Side": {"The Tape 1 Mystery Side", 3},
+		"Dune Tape 2 Side A":                 {"Dune Side A", 2},
+	} {
+		if title, disc := stripAndExtractDisc(raw); title != want.title || disc != want.disc {
+			t.Errorf("stripAndExtractDisc(%q) = %q, %d; want %q, %d", raw, title, disc, want.title, want.disc)
+		}
+	}
+}
+
+func TestSidecarDescriptionDropsActiveMarkup(t *testing.T) {
+	for name, inner := range map[string]string{
+		"script element":      `<p>Intro</p><script>alert(1)</script><p>Body</p>`,
+		"style element":       `<p>Intro</p><STYLE type="a">p { color: red }</STYLE><p>Body</p>`,
+		"escaped script":      `<p>Intro</p>&lt;script&gt;alert(1)&lt;/script&gt;<p>Body</p>`,
+		"escaped document":    `&lt;p&gt;Intro&lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;p&gt;Body&lt;/p&gt;`,
+		"twice-escaped":       `&lt;p&gt;Intro&lt;/p&gt;&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;&lt;p&gt;Body&lt;/p&gt;`,
+		"comment":             `<p>Intro</p><!-- a > b --><p>Body</p>`,
+		"escaped comment":     `&lt;p&gt;Intro&lt;/p&gt;&lt;!-- a &gt; &lt;script&gt; b --&gt;&lt;p&gt;Body&lt;/p&gt;`,
+		"quoted angle":        `<p title="a > b">Intro</p><p>Body</p>`,
+		"cdata beside child":  `<![CDATA[Intro]]><p>Body</p>`,
+		"cdata markup":        `<![CDATA[<p>Intro</p><script>alert(1)</script>]]><p>Body</p>`,
+		"cdata open script":   `<![CDATA[Intro<script>alert(1)]]><p>Body</p>`,
+		"cdata after element": `<p>Intro</p><![CDATA[Body]]>`,
+	} {
+		got, err := parseOPF([]byte(`<package><metadata><description>` + inner + `</description></metadata></package>`))
+		if lines := strings.Fields(got.summary); err != nil || !slices.Equal(lines, []string{"Intro", "Body"}) {
+			t.Errorf("%s: summary = %q, %v", name, got.summary, err)
+		}
+	}
+	for raw, want := range map[string]string{
+		"I <3 this, 2 < 3 and a < b > c":                           "I <3 this, 2 < 3 and a < b > c",
+		"Tom &amp; Jerry &lt;3":                                    "Tom & Jerry <3",
+		"One<!-->Two<!---->Three":                                  "OneTwoThree",
+		"<script>x = '<!--'</script>Prose":                         "Prose",
+		"<!-- <script> -->Prose":                                   "Prose",
+		"Prose<script>never closed":                                "Prose",
+		"Prose<p title='never closed>and more":                     "Prose\nand more",
+		"<i>Emphasis</i> and <b>weight</b> stay":                   "Emphasis and weight stay",
+		"The &lt;script&gt; tag opens code":                        "The <script> tag opens code",
+		"&lt;script&gt; then &lt;script&gt;x()&lt;/script&gt; end": "<script> then end",
+		"<![CDATA[a <![CDATA[b]]> c":                               "a b c",
+	} {
+		if got := cleanSidecarHTML(raw); got != want {
+			t.Errorf("cleanSidecarHTML(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// Markup left open many times must not rescan the whole description each time.
+func TestCleanSidecarHTMLIsLinear(t *testing.T) {
+	for _, unit := range []string{"<a \"", "<!--", "&lt;!--", "&lt;script&gt;", "<![CDATA[", "<script", "<", "<p>"} {
+		raw := strings.Repeat(unit, maxSidecarBytes/len(unit))
+		start := time.Now()
+		cleanSidecarHTML(raw)
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("%q repeated took %v", unit, took)
+		}
+	}
+}
+
+func TestNormalizeDocumentMarkdownFenceScriptAcrossParagraphs(t *testing.T) {
+	for name, fence := range map[string]string{
+		"closed":              "```html\n<script>\n\nhiddenBody()\n</script>\n```",
+		"tilde":               "~~~\n<style>\n\nhiddenBody\n\n</style>\n~~~",
+		"unclosed":            "```html\n<script>\n\nhiddenBody()\n```",
+		"encoded":             "```html\n&lt;script&gt;\n\nhiddenBody()\n&#60;/script&#x3E;\n```",
+		"named entity letter": "```html\n&lt;&#115;cript>\n\nhiddenBody()\n</script>\n```",
+		"other fence marker":  "```html\n<script>\n~~~\nhiddenBody()\n</script>\n```",
+		"attributes":          "```html\n<script\n\nsrc='hiddenBody'>\n</script>\n```",
+	} {
+		source := "Before.\n\n" + fence + "\nVisible prose.\n\n```\nif a < b {}\n```\nEnd."
+		doc, err := NormalizeDocument(DocumentFormatMarkdown, []byte(source), "Book", DocumentLimits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, section := range doc.Sections {
+			for _, paragraph := range section.Paragraphs {
+				got = append(got, paragraph.Text)
+			}
+		}
+		if want := []string{"Before.", "Visible prose.", "if a < b {}", "End."}; !slices.Equal(got, want) {
+			t.Errorf("%s: paragraphs = %q, want %q", name, got, want)
+		}
 	}
 }

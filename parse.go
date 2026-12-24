@@ -88,8 +88,10 @@ var (
 	reTrailingDisc        = regexp.MustCompile(`(?i)(?:^|\s*[,\-–—]\s*|\s+)(?:disc|disk|cd|tape)[ ._-]*0*([1-9]\d{0,2})\s*$`)
 	reInlineDisc          = regexp.MustCompile(`(?i)(?:^|[ ._/-]+)(?:disc|disk|cd|tape)[ ._-]*0*([1-9]\d{0,2})(?:$|[ ._/-]+)`)
 	// "tape" between plain words, as in "The Tape 1 Mystery", is part of the
-	// title. Every other inline marker numbers a disc.
-	reTapeInTitle      = regexp.MustCompile(`(?i)[\pL\pN] +tape *\d{1,3} +\pL`)
+	// title. Every other inline marker numbers a disc, "Tape 1 Side A" and
+	// "Tape 1 of 2" included.
+	reTapeInTitle      = regexp.MustCompile(`(?i)^[\pL\pN] +tape *\d{1,3} +(\pL+)`)
+	reTapeNumber       = regexp.MustCompile(`(?i)\btape *0*[1-9]\d{0,2}\b`)
 	reLeadingDiscOnly  = regexp.MustCompile(`(?i)^(?:disc|disk|cd|tape)[ ._-]*0*[1-9]\d{0,2}(?:\b|_)`)
 	reTrailingStemPart = regexp.MustCompile(`(?i)(?:(?:\s*[-–—]\s*|\s+)(?:part|chapter|disc|disk|cd|pt|ch)[ ._-]*\d{1,4}|\s*[-–—]\s*\d{1,3})\s*$`)
 	// A series-position folder segment: "Series Name 03", "Series Name #4",
@@ -142,7 +144,7 @@ func parseFile(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk
 
 	base := filepath.Base(path)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	dir, disc := bookDir(filepath.Dir(path))
+	dir, disc := bookDir(path)
 	leafFolder := filepath.Base(dir)
 
 	tags := probe.Tags // lowercased keys (scan lowercases them)
@@ -285,7 +287,7 @@ func parseFile(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk
 func (p *Parser) ParseWithContext(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk.ParsedMedia, bool) {
 	parsed, ok := parseFile(path, probe, context)
 	if context.DirectoryMediaFileCount == sdk.DirectoryMediaFileCountSingle && ok {
-		dir, disc := bookDir(filepath.Dir(path))
+		dir, disc := bookDir(path)
 		// A rescan parses an unchanged single-file folder without its tags,
 		// so a lone file in a disc folder is ordered by the disc alone.
 		if disc > 0 {
@@ -346,7 +348,7 @@ func multiFileRefusal(path string, probe sdk.ParseProbe, parsed sdk.ParsedMedia)
 	if album != "" || rawTrack != "" {
 		track, _ := trackNumber(rawTrack)
 		ordinal, err := strconv.Atoi(track)
-		_, disc := bookDir(filepath.Dir(path))
+		_, disc := bookDir(path)
 		base := filepath.Base(path)
 		stem := strings.TrimSuffix(base, filepath.Ext(base))
 		effDisc := effectiveDisc(disc, stem, probe.Tags)
@@ -369,7 +371,7 @@ func multiFileRefusal(path string, probe sdk.ParseProbe, parsed sdk.ParsedMedia)
 	if parsed.PartGroup == "" || parsed.Index%discStride <= 0 {
 		return RefusalUntaggedNoPartNumber
 	}
-	book, _ := bookDir(filepath.Dir(path))
+	book, _ := bookDir(path)
 	author := tagValue(probe.Tags, "album_artist", "artist")
 	parent := filepath.Base(filepath.Dir(book))
 	folder := cleanBookFolderTitle(filepath.Base(book), author, parent)
@@ -395,19 +397,25 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 	}
 	slices.Sort(paths)
 
-	book, discDir := bookDir(dir)
+	// One file named by a preset identifies the folder for all of them.
+	named := paths[0]
+	if i := slices.IndexFunc(paths, func(path string) bool { _, ok := generatedBook(path); return ok }); i >= 0 {
+		named = paths[i]
+	}
+	book, discDir := bookDir(named)
 	leafFolder := filepath.Base(book)
-	_, seq := seriesFromFolder(filepath.Join(dir, "_"))
+	_, seq := seriesFromFolder(named)
 	parentFolder := bookParentFolder(book, seq)
 
 	dirTags := mergedDirectoryTags(paths, probes)
 	dirAuthor := tagValue(dirTags, "album_artist", "artist")
 
+	albums := directoryAlbums(paths, probes)
 	albumTitles := map[string]string{}
 	firstAlbumKey := ""
 	albumAbridged := ""
 	for _, path := range paths {
-		rawAlbum := strings.TrimSpace(tagValue(probes[path].Tags, "album"))
+		rawAlbum := albums[path]
 		if rawAlbum == "" {
 			continue
 		}
@@ -442,7 +450,7 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		title = cleanBookFolderTitle(leafFolder, "", parentFolder)
 	} else if firstAlbumKey != "" {
 		title = albumTitles[firstAlbumKey]
-	} else if generated, ok := generatedBook(paths[0]); ok {
+	} else if generated, ok := generatedBook(named); ok {
 		title = generated.Title
 	} else {
 		folder := cleanBookFolderTitle(leafFolder, dirAuthor, parentFolder)
@@ -476,7 +484,7 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		stem := strings.TrimSuffix(base, filepath.Ext(base))
 		tags := probes[path].Tags
 		dt := discTag(tags)
-		_, albumDisc := cleanAlbumAndDisc(tagValue(tags, "album"), "", "")
+		_, albumDisc := cleanAlbumAndDisc(albums[path], "", "")
 		fnDisc, fnDiscOrd, hasFnDisc := parseFilenameDiscTrack(stem)
 		_, stemDisc := stripAndExtractDisc(stem)
 		effDisc := dt
@@ -631,7 +639,7 @@ func (p *Parser) PartMarkerTitle(path string, probe sdk.ParseProbe) string {
 	base := filepath.Base(path)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
 	label := cleanName(stripLeadingOrdinal(stem))
-	_, disc := bookDir(filepath.Dir(path))
+	_, disc := bookDir(path)
 	if disc == 0 {
 		if label != "" {
 			return label
@@ -703,6 +711,29 @@ func albumAbridgement(raw string) string {
 		return strings.ToLower(m[1])
 	}
 	return ""
+}
+
+// directoryAlbums returns each file's album tag. Albums that differ only in a
+// tape number are the tapes of one book, whatever words follow the number, so
+// that number is bracketed to read as a disc.
+func directoryAlbums(paths []string, probes map[string]sdk.ParseProbe) map[string]string {
+	albums := make(map[string]string, len(paths))
+	distinct, masked := map[string]bool{}, map[string]bool{}
+	for _, path := range paths {
+		album := strings.TrimSpace(tagValue(probes[path].Tags, "album"))
+		if album == "" {
+			continue
+		}
+		albums[path] = album
+		distinct[strings.ToLower(album)] = true
+		masked[strings.ToLower(reTapeNumber.ReplaceAllLiteralString(album, "tape"))] = true
+	}
+	if len(distinct) > 1 && len(masked) == 1 {
+		for path, album := range albums {
+			albums[path] = reTapeNumber.ReplaceAllString(album, "[$0]")
+		}
+	}
+	return albums
 }
 
 func mergedDirectoryTags(paths []string, probes map[string]sdk.ParseProbe) map[string]string {
@@ -784,14 +815,15 @@ var wrapperFolders = map[string]bool{
 	"m4b":       true,
 }
 
-// bookDir returns the folder that names the book for a file in dir, and the
-// disc number when dir is a disc subfolder ("Author/Title/Disc 2/") whose
-// parent is a real folder: the parent is then the book folder. Wrapper
+// bookDir returns the folder that names the book for the file at path, and the
+// disc number when the file is in a disc subfolder ("Author/Title/Disc 2/")
+// whose parent is a real folder: the parent is then the book folder. Wrapper
 // subfolders ("Audiobook", "Audio", "MP3", "M4B", or a child folder whose
 // cleaned title matches the parent folder's cleaned title) are also flattened
-// onto the parent book folder.
-func bookDir(dir string) (string, int) {
-	disc := 0
+// onto the parent book folder, except a folder the naming presets made
+// ("Voltaire/Voltaire - Candide") and one that alone names its edition.
+func bookDir(path string) (string, int) {
+	dir, disc := filepath.Dir(path), 0
 	peelDisc := func(d string) (string, int) {
 		if m := reDiscFolder.FindStringSubmatch(filepath.Base(d)); m != nil {
 			n := atoi(m[1])
@@ -804,6 +836,8 @@ func bookDir(dir string) (string, int) {
 	}
 	if next, d := peelDisc(dir); d > 0 {
 		dir, disc = next, d
+	} else if _, ok := presetBook(dir, path); ok {
+		return dir, 0
 	}
 	base := filepath.Base(dir)
 	parent := filepath.Dir(dir)
@@ -813,10 +847,8 @@ func bookDir(dir string) (string, int) {
 	if cleanName(parentBase) != "" && grandparent != filepath.Dir(grandparent) {
 		flattens := wrapperFolders[strings.ToLower(strings.TrimSpace(base))]
 		if !flattens {
-			childClean := cleanBookFolderTitle(base, "", "")
-			parentClean := cleanBookFolderTitle(parentBase, "", filepath.Base(grandparent))
-			flattens = childClean != "" && parentClean != "" && strings.EqualFold(childClean, parentClean) &&
-				albumAbridgement(base) == albumAbridgement(parentBase)
+			edition := folderAbridgement(base)
+			flattens = sameFolderTitle(dir, "") && (edition == "" || edition == folderAbridgement(parentBase))
 		}
 		if flattens {
 			dir = parent
@@ -828,6 +860,32 @@ func bookDir(dir string) (string, int) {
 		}
 	}
 	return dir, disc
+}
+
+// sameFolderTitle reports whether dir repeats the title of its parent folder.
+// author is an author candidate for dir's own name.
+func sameFolderTitle(dir, author string) bool {
+	parent := filepath.Dir(dir)
+	title := cleanBookFolderTitle(filepath.Base(dir), author, "")
+	return title != "" && strings.EqualFold(title, cleanBookFolderTitle(filepath.Base(parent), "", filepath.Base(filepath.Dir(parent))))
+}
+
+func folderAbridgement(name string) string {
+	return firstNonEmpty(albumAbridgement(name), parseFolderName(name, "", "").Abridged)
+}
+
+// workDir returns the title folder around an edition folder ("Dune" for
+// "Dune/Dune (Unabridged)"), else book itself. The edition stays its own book;
+// the title folder still carries what both editions share: the place under the
+// series and author folders, the year and the identifiers.
+func workDir(book string) string {
+	parent := filepath.Dir(book)
+	grandparent := filepath.Dir(parent)
+	if grandparent != filepath.Dir(grandparent) && folderAbridgement(filepath.Base(book)) != "" &&
+		folderAbridgement(filepath.Base(parent)) == "" && sameFolderTitle(book, filepath.Base(parent)) {
+		return parent
+	}
+	return book
 }
 
 // validTrack reports whether n is a usable part ordinal from a track tag: it
@@ -890,7 +948,8 @@ const seriesFolderPrefix = "Series - "
 // Both results are "" when the segment does not match; name alone is "" for a
 // bare-number segment ("03").
 func seriesFromFolder(path string) (name, sequence string) {
-	book, _ := bookDir(filepath.Dir(path))
+	book, _ := bookDir(path)
+	book = workDir(book)
 	segment := filepath.Base(filepath.Dir(book))
 	// The series-aware preset groups books under one marked folder and
 	// sorts them by the optional position at the start of each book folder.
@@ -944,6 +1003,7 @@ func tagValue(tags map[string]string, keys ...string) string {
 }
 
 func bookParentFolder(book, seq string) string {
+	book = workDir(book)
 	parent := filepath.Base(filepath.Dir(book))
 	if seq != "" || strings.HasPrefix(parent, seriesFolderPrefix) {
 		if gp := filepath.Base(filepath.Dir(filepath.Dir(book))); gp != "" && gp != "." && gp != string(filepath.Separator) {
@@ -1018,7 +1078,7 @@ func stripAndExtractDisc(s string) (string, int) {
 			}
 			cur = strings.TrimSpace(cur[:loc[0]])
 			changed = true
-		} else if loc := reInlineDisc.FindStringSubmatchIndex(cur); loc != nil && !reTapeInTitle.MatchString(cur) {
+		} else if loc := inlineDisc(cur); loc != nil {
 			if disc == 0 {
 				disc = atoi(cur[loc[2]:loc[3]])
 			}
@@ -1029,6 +1089,25 @@ func stripAndExtractDisc(s string) (string, int) {
 		if !changed {
 			return cur, disc
 		}
+	}
+}
+
+// inlineDisc finds the first inline disc marker that is not a tape in a title.
+func inlineDisc(s string) []int {
+	for from := 0; ; {
+		loc := reInlineDisc.FindStringSubmatchIndex(s[from:])
+		if loc == nil {
+			return nil
+		}
+		for i := range loc {
+			loc[i] += from
+		}
+		_, size := utf8.DecodeLastRuneInString(s[:loc[0]])
+		m := reTapeInTitle.FindStringSubmatch(s[loc[0]-size:])
+		if m == nil || strings.EqualFold(m[1], "side") || strings.EqualFold(m[1], "of") {
+			return loc
+		}
+		from = loc[3]
 	}
 }
 

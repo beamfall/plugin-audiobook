@@ -2,6 +2,7 @@ package audiobook
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -211,6 +212,78 @@ func TestPresetFreshScan(t *testing.T) {
 						Title: series, Attrs: map[string]string{AttributeSequence: sequence},
 					}
 					check(2016, 1, series, sequence)
+				}
+			}
+		}
+	}
+}
+
+// Every preset name reads back on a fresh untagged scan, whether or not the
+// author looks like a person's name, and finds the sidecar beside the file.
+func TestPresetAuthorsFreshScan(t *testing.T) {
+	root := t.TempDir()
+	for _, author := range []string{
+		"Voltaire", "Plato", "bell hooks", "will.i.am", "J. R. R. Tolkien", "Ursula K. Le Guin",
+		"Robert Downey, Jr.", "Jack Morin, PhD", "Neil Gaiman; Terry Pratchett", "Plato; bell hooks; Voltaire",
+		"村上春樹", "Лев Толстой", "نجيب محفوظ", "The Onion", "50 Cent",
+	} {
+		for _, preset := range Bundle().FileManagement.Presets {
+			tmpl, err := filetemplate.Parse(preset.Template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, title := range []string{"Candide", "Zadig Returns", "Wait...", "Dune: Messiah"} {
+				for _, series := range []string{"", "Contes"} {
+					ctx := filetemplate.Context{
+						Title: title, Year: "1999", Ext: "m4b",
+						MediaFields: map[string]string{"author": author, "narrator": "Simon Vance"},
+						Relations:   map[string]filetemplate.RelationValue{},
+					}
+					if series != "" {
+						ctx.Relations[RelationContainsBook] = filetemplate.RelationValue{
+							Title: series, Attrs: map[string]string{AttributeSequence: "2"},
+						}
+					}
+					wantTitle := strings.ReplaceAll(title, ": ", " - ")
+					check := func(path string, got sdk.ParsedMedia) {
+						t.Helper()
+						if got.Title != wantTitle || got.Year != 1999 {
+							t.Errorf("%q: %+v", path, got)
+						}
+						if fields := New().ParseMediaFields(path, sdk.ParseProbe{}); !slices.Contains(fields, sdk.ParsedTextField{Name: "author", Text: author}) {
+							t.Errorf("%q: fields %+v, want author %q", path, fields, author)
+						}
+					}
+					path := filepath.Join(root, "Books", tmpl.Render(ctx).Path)
+					got, _ := New().Parse(path, sdk.ParseProbe{})
+					check(path, got)
+
+					dir := filepath.Dir(path)
+					if err := os.MkdirAll(dir, 0o750); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, sidecarMetadataJSON), []byte(`{"title":"Sidecar"}`), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if sidecar := LocalSidecar(path); sidecar.Title != "Sidecar" {
+						t.Errorf("%q: sidecar %+v", path, sidecar)
+					}
+
+					parts := map[string]sdk.ParseProbe{}
+					for _, part := range []string{"1", "2"} {
+						ctx.PartOrdinal = part
+						parts[filepath.Join(root, "Books", tmpl.Render(ctx).Path)] = sdk.ParseProbe{}
+					}
+					grouped, refusal, _ := New().ParseDirectory(dir, parts, false)
+					if len(grouped) != 2 || refusal != "" {
+						t.Errorf("%q: grouped %d parts, refusal %q", dir, len(grouped), refusal)
+					}
+					for part, got := range grouped {
+						check(part, got)
+						if got.PartGroup != dir {
+							t.Errorf("%q: group %q, want %q", part, got.PartGroup, dir)
+						}
+					}
 				}
 			}
 		}

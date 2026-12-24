@@ -378,7 +378,7 @@ func TestCodexReviewEdgeCases(t *testing.T) {
 
 func TestBookGroupingBoundaries(t *testing.T) {
 	for _, dir := range []string{"/media/mp3", "/Author/Dune/Dune (Abridged)", "/Author/Dune/Dune (Unabridged)"} {
-		if got, _ := bookDir(dir); got != dir {
+		if got, _ := bookDir(dir + "/01.mp3"); got != dir {
 			t.Errorf("bookDir(%q) = %q", dir, got)
 		}
 	}

@@ -514,11 +514,11 @@ func stripMarkdownBlockPrefix(line string) string {
 	return line
 }
 
-// suppressActiveHTMLMarkdown strips active HTML tags outside fenced code
-// blocks so an unclosed <script> inside a code fence cannot swallow prose
-// outside the fence.
+// suppressActiveHTMLMarkdown strips active HTML elements from the prose and,
+// separately, from each fenced code block, so an unclosed <script> inside a
+// code fence cannot swallow prose outside the fence.
 func suppressActiveHTMLMarkdown(text string) string {
-	var out strings.Builder
+	var out, fenced strings.Builder
 	var fenceMarker byte
 	var fenceWidth int
 	// A fence marker inside an active element is that element's content.
@@ -551,15 +551,42 @@ func suppressActiveHTMLMarkdown(text string) string {
 			} else if marker == fenceMarker && width >= fenceWidth {
 				fenceMarker = 0
 				scanned = offset
+				out.WriteString(inertFencedText(fenced.String()))
+				fenced.Reset()
+			} else {
+				// The block parser reads a shorter or other fence line as a
+				// paragraph break.
+				fenced.WriteByte('\n')
+				continue
 			}
 		} else if fenceMarker != 0 {
-			// Defer these tags to the paragraph-local inline pass. Active
-			// elements outside the fence can still span the entire block.
-			line = strings.ReplaceAll(line, "<", "&lt;")
+			fenced.WriteString(line)
+			continue
 		}
 		out.WriteString(line)
 	}
+	out.WriteString(inertFencedText(fenced.String()))
 	return suppressActiveHTML(out.String())
+}
+
+var (
+	fencedTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", "`", "&#96;", "~", "&#126;")
+	lineBreakReplacer = strings.NewReplacer("\n", " ", "\r", " ")
+)
+
+// inertFencedText removes active elements from a whole fence body, as the
+// inline pass that decodes entities sees one paragraph at a time. What remains
+// is escaped so it can neither open an element nor close the fence.
+func inertFencedText(body string) string {
+	var decoded strings.Builder
+	for line := range strings.SplitAfterSeq(body, "\n") {
+		text, newline := strings.CutSuffix(line, "\n")
+		decoded.WriteString(lineBreakReplacer.Replace(html.UnescapeString(text)))
+		if newline {
+			decoded.WriteByte('\n')
+		}
+	}
+	return fencedTextEscaper.Replace(suppressActiveHTML(decoded.String()))
 }
 
 // suppressActiveHTML removes active-element tags and their contents before
@@ -604,18 +631,22 @@ func nextActiveHTMLOpen(value string, start int) (int, string) {
 			return -1, ""
 		}
 		candidate := cursor + offset
-		for _, tag := range []string{"script", "style", "object", "embed", "iframe"} {
-			nameEnd := candidate + 1 + len(tag)
-			if nameEnd > len(value) || !strings.EqualFold(value[candidate+1:nameEnd], tag) {
-				continue
-			}
-			if nameEnd == len(value) || isHTMLTagBoundary(value[nameEnd]) {
-				return candidate, tag
-			}
+		if tag := activeHTMLTagAt(value, candidate); tag != "" {
+			return candidate, tag
 		}
 		cursor = candidate + 1
 	}
 	return -1, ""
+}
+
+// activeHTMLTagAt names the active element that opens at start, "" for none.
+func activeHTMLTagAt(value string, start int) string {
+	for _, tag := range []string{"script", "style", "object", "embed", "iframe"} {
+		if htmlTagNameAt(value, start, tag, false) {
+			return tag
+		}
+	}
+	return ""
 }
 
 // findActiveHTMLClose returns the end of a boundary-valid, balanced close.

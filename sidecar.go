@@ -157,16 +157,42 @@ func SidecarSignature(mediaPath string) (string, error) {
 }
 
 // sidecarFiles finds the sidecar files in mediaPath's book folder, keyed by
-// kind. A missing folder has none; any other listing failure is an error.
+// kind. An edition folder without any uses its title folder's, unless that
+// folder also holds another edition they could describe. A missing folder has
+// none; any other listing failure is an error.
 func sidecarFiles(mediaPath string) (map[string]string, error) {
-	dir, _ := bookDir(filepath.Dir(mediaPath))
+	book, _ := bookDir(mediaPath)
+	entries, err := listSidecarFolder(book)
+	if err != nil {
+		return nil, err
+	}
+	files := sidecarEntries(book, entries)
+	work := workDir(book)
+	if len(files) > 0 || work == book {
+		return files, nil
+	}
+	if entries, err = listSidecarFolder(work); err != nil {
+		return nil, err
+	}
+	edition := folderAbridgement(filepath.Base(book))
+	if slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		other := folderAbridgement(entry.Name())
+		return entry.IsDir() && other != "" && other != edition
+	}) {
+		return nil, nil
+	}
+	return sidecarEntries(work, entries), nil
+}
+
+func listSidecarFolder(dir string) ([]fs.DirEntry, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
+	return entries, err
+}
+
+func sidecarEntries(dir string, entries []fs.DirEntry) map[string]string {
 	files := map[string]string{}
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
@@ -184,7 +210,7 @@ func sidecarFiles(mediaPath string) (map[string]string, error) {
 			}
 		}
 	}
-	return files, nil
+	return files
 }
 
 func filesSignature(files map[string]string) (string, error) {
@@ -272,7 +298,7 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 	for _, entry := range parsePeople(narrators, RoleNarrator) {
 		names = append(names, entry.name)
 	}
-	out.Relations = credits(map[string]string{"author": strings.Join(merged.authors, "; "), "narrator": narrators})
+	out.Relations = credits(map[string]string{"author": strings.Join(merged.authors, "; "), "narrator": narrators}, nil)
 	for _, field := range []SidecarField{
 		{Name: "author", Text: authorNames(out.Relations)},
 		{Name: "narrator", Text: strings.Join(names, ", ")},
@@ -305,8 +331,7 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 var (
 	reSidecarYear      = regexp.MustCompile(`^\s*(\d{4})`)
 	reSidecarSeries    = regexp.MustCompile(`^(.*?)\s*#\s*(\d[^#]*)$`)
-	reSidecarBlockTag  = regexp.MustCompile(`(?i)</?(?:p|div|li|br|h[1-6]|tr|blockquote)\b[^>]*>`)
-	reSidecarHTMLTag   = regexp.MustCompile(`<[^>]*>`)
+	reSidecarBlockTag  = regexp.MustCompile(`(?i)^</?(?:p|div|li|br|h[1-6]|tr|blockquote)\b`)
 	reSidecarISBNValue = regexp.MustCompile(`(?i)^(?:urn:)?isbn:?\s*`)
 )
 
@@ -456,8 +481,8 @@ func sidecarYear(raw string) int {
 // cleanSidecarHTML drops markup from a description and decodes entities,
 // keeping block elements and source lines as paragraph breaks.
 func cleanSidecarHTML(raw string) string {
-	spaced := reSidecarBlockTag.ReplaceAllString(raw, "\n")
-	text := html.UnescapeString(reSidecarHTMLTag.ReplaceAllString(spaced, ""))
+	// Escaped markup is text, but a complete script or comment is not prose.
+	text := stripSidecarMarkup(html.UnescapeString(stripSidecarMarkup(raw, false)), true)
 	var lines []string
 	blank := false
 	for line := range strings.SplitSeq(text, "\n") {
@@ -473,6 +498,96 @@ func cleanSidecarHTML(raw string) string {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+const (
+	// maxSidecarTag bounds the search for a tag's end past quoted ">" characters.
+	maxSidecarTag = 4096
+	// maxSidecarUnclosed bounds the rescans after escaped markup left open.
+	maxSidecarUnclosed = 16
+)
+
+// stripSidecarMarkup removes comments and active elements with their content,
+// and every other tag, turning block tags into line breaks. CDATA sections are
+// cleaned on their own, so markup left open in one cannot hide what follows. A
+// "<" that opens no tag stays. When escaped is set only complete comments and
+// active elements go.
+func stripSidecarMarkup(raw string, escaped bool) string {
+	const cdata = "<![CDATA["
+	var out strings.Builder
+	unclosed := 0
+	for {
+		start := strings.IndexByte(raw, '<')
+		if start < 0 || unclosed > maxSidecarUnclosed {
+			out.WriteString(raw)
+			return out.String()
+		}
+		out.WriteString(raw[:start])
+		raw = raw[start:]
+		if inner, ok := strings.CutPrefix(raw, cdata); ok && !escaped {
+			// Sections do not nest.
+			inner, raw, _ = strings.Cut(inner, "]]>")
+			out.WriteString(stripSidecarMarkup(strings.ReplaceAll(inner, cdata, ""), false))
+			continue
+		}
+		end, hidden := sidecarHiddenEnd(raw)
+		switch {
+		case hidden && end >= 0:
+		case hidden && !escaped:
+			return out.String()
+		case !hidden && !escaped && len(raw) > 1 && (isASCIIAlpha(raw[1]) || strings.IndexByte("/!?", raw[1]) >= 0):
+			if end = findHTMLTagEnd(raw[:min(len(raw), maxSidecarTag)], 0); end < 0 {
+				end = strings.IndexByte(raw, '>') + 1
+			}
+			if end == 0 {
+				// Without a ">" nothing further is markup.
+				out.WriteString(raw)
+				return out.String()
+			}
+			if reSidecarBlockTag.MatchString(raw) {
+				out.WriteByte('\n')
+			}
+		default:
+			if hidden {
+				unclosed++
+			}
+			out.WriteByte('<')
+			end = 1
+		}
+		raw = raw[end:]
+	}
+}
+
+// sidecarHiddenEnd reports whether raw starts with a comment or an active
+// element, and where that ends: -1 when it is never closed.
+func sidecarHiddenEnd(raw string) (int, bool) {
+	if comment, ok := strings.CutPrefix(raw, "<!--"); ok {
+		end := -1
+		// HTML ends a comment at any of these, ">" and "->" only at its start.
+		for _, mark := range []string{"-->", "--!>"} {
+			if i := strings.Index(comment, mark); i >= 0 && (end < 0 || i+len(mark) < end) {
+				end = i + len(mark)
+			}
+		}
+		for _, mark := range []string{">", "->"} {
+			if strings.HasPrefix(comment, mark) {
+				end = len(mark)
+			}
+		}
+		if end < 0 {
+			return -1, true
+		}
+		return len("<!--") + end, true
+	}
+	tag := activeHTMLTagAt(raw, 0)
+	if tag == "" {
+		return 0, false
+	}
+	end := findHTMLTagEnd(raw, 0)
+	if end < 0 || tag == "embed" || strings.HasSuffix(raw[:end], "/>") {
+		return end, true
+	}
+	return findActiveHTMLClose(raw, end, tag), true
 }
 
 // parseOPF reads an OPF package's Dublin Core metadata the way
@@ -522,7 +637,7 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			return sidecarValues{}, err
 		}
 		text := strings.TrimSpace(element.Text)
-		if start.Name.Local == "description" && len(element.Children) > 0 && !strings.Contains(element.Inner, "<![CDATA[") {
+		if start.Name.Local == "description" && len(element.Children) > 0 {
 			text = element.Inner
 		}
 		if text == "" {
