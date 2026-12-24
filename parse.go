@@ -155,6 +155,7 @@ func parseFile(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk
 	stemClean, _ := stripAndExtractDisc(stem)
 	// A numbered part of several files is ordered by its tape even where the
 	// tape reads as part of a title: a title gives every part the same number.
+	// A file parsed alone cannot see whether its siblings' numbers restart.
 	if effDisc == 0 && context.DirectoryMediaFileCount != sdk.DirectoryMediaFileCountSingle && numberedPart(stem, tags) {
 		_, effDisc = stemTape(stem)
 	}
@@ -485,6 +486,7 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 	}
 	entries := make([]entry, 0, len(paths))
 	tapes := directoryTapes(paths)
+	numbers, numbered := directoryNumbers(paths, probes)
 	distinctDiscs := map[int]struct{}{}
 	for _, path := range paths {
 		base := filepath.Base(path)
@@ -496,6 +498,12 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		_, stemDisc := stripAndExtractDisc(stem)
 		if stemDisc == 0 {
 			stemDisc = tapes[path]
+		}
+		// Numbers that already run through the whole folder outrank its tapes.
+		if numbered {
+			if _, tape := stemTape(stem); tape > 0 {
+				stemDisc, fnDisc = 0, 0
+			}
 		}
 		effDisc := dt
 		if effDisc == 0 {
@@ -567,6 +575,9 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 			e.ordHas, e.ord = true, e.trackN
 		} else if e.fnHas {
 			e.ordHas, e.ord = true, e.fnOrd
+		}
+		if numbered {
+			e.ord, e.ordHas = numbers[e.path]
 		}
 	}
 
@@ -772,6 +783,45 @@ func directoryTapes(paths []string) map[string]int {
 		}
 	}
 	return tapes
+}
+
+// directoryNumbers returns the track tags of a folder's files, or else the
+// leading numbers of their names, when those alone order a folder with tape
+// numbers in its names: none repeats and no file with a tape lacks one. Tracks
+// that restart on each tape repeat, so there the tapes decide.
+func directoryNumbers(paths []string, probes map[string]sdk.ParseProbe) (map[string]int, bool) {
+	stem := func(path string) string {
+		return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
+	track := func(path string) (int, bool) {
+		raw, _ := trackTag(probes[path].Tags)
+		n, err := strconv.Atoi(raw)
+		return n, err == nil && n >= 0
+	}
+	leading := func(path string) (int, bool) {
+		m := reLeadingOrdinal.FindStringSubmatch(stem(path))
+		if m == nil || reLeadingDiscOnly.MatchString(stem(path)) {
+			return 0, false
+		}
+		return atoi(m[1]), true
+	}
+	for _, number := range []func(string) (int, bool){track, leading} {
+		numbers, seen, tapes, unique := map[string]int{}, map[int]bool{}, false, true
+		for _, path := range paths {
+			_, tape := stemTape(stem(path))
+			tapes = tapes || tape > 0
+			n, ok := number(path)
+			if ok {
+				numbers[path] = n
+			}
+			unique = unique && (ok || tape == 0) && (!ok || !seen[n])
+			seen[n] = seen[n] || ok
+		}
+		if tapes && unique {
+			return numbers, true
+		}
+	}
+	return nil, false
 }
 
 // stemTape returns the first tape number in a file name and the text before

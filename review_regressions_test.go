@@ -414,6 +414,42 @@ func TestTapeStemsOrderParts(t *testing.T) {
 	}
 }
 
+// Numbers that run through the folder outrank tape numbers in the names.
+func TestFolderNumbersOutrankTapes(t *testing.T) {
+	const dir = "/lib/A/Dune"
+	for _, tc := range []struct {
+		names  []string
+		tracks []string
+	}{
+		{names: []string{"01 Intro", "02 Tape 1", "03 Tape 2", "04 Credits"}},
+		{names: []string{"01 Intro", "02 Tape 1", "03 Tape 2", "04 Credits"}, tracks: []string{"1", "2", "3", "4"}},
+		{names: []string{"01 Intro", "02 The Tape 3 Secret", "03 The Tape 2 Secret", "04 Credits"}},
+		{names: []string{"01 Intro", "02 The Tape 3 Secret", "03 The Tape 2 Secret", "04 Credits"}, tracks: []string{"1", "2", "3", "4"}},
+		{names: []string{"Intro", "Tape 3 Secret", "Tape 2 Secret", "Credits"}, tracks: []string{"1", "2", "3", "4"}},
+		{names: []string{"01 Intro", "02 The Tape 3 Secret", "03 The Tape 2 Secret", "Credits"}},
+		// Tracks restart, but the names number the folder.
+		{names: []string{"01 Dune Tape 1 Opening", "02 Dune Tape 1 Desert", "03 Dune Tape 2 Water", "04 Dune Tape 2 Ending"}, tracks: []string{"1", "2", "1", "2"}},
+		// Both restart, or the names carry no number: the tapes decide.
+		{names: []string{"01 Dune Tape 1 Opening", "02 Dune Tape 1 Desert", "01 Dune Tape 2 Water"}, tracks: []string{"1", "2", "1"}},
+		{names: []string{"Dune Tape 1 Water", "Dune Tape 2 Desert", "Dune Tape 3 Arrival"}},
+	} {
+		probes := map[string]sdk.ParseProbe{}
+		for i, name := range tc.names {
+			probe := sdk.ParseProbe{}
+			if tc.tracks != nil {
+				probe.Tags = map[string]string{"track": tc.tracks[i]}
+			}
+			probes[dir+"/"+name+".mp3"] = probe
+		}
+		got, refusal, _ := New().ParseDirectory(dir, probes, false)
+		for i, name := range tc.names {
+			if part := got[dir+"/"+name+".mp3"]; part.Index != i+1 || refusal != "" {
+				t.Errorf("%q, tracks %q: %q is part %d, refusal %q, want %d", tc.names, tc.tracks, name, part.Index, refusal, i+1)
+			}
+		}
+	}
+}
+
 // A tape in a book's title is not a disc.
 func TestTapeTitleStaysWhole(t *testing.T) {
 	got, _ := New().Parse("/lib/Jane Roe/The Tape 1 Mystery.mp3", sdk.ParseProbe{Tags: map[string]string{"artist": "Jane Roe"}})
