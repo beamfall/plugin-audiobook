@@ -51,3 +51,25 @@ func TestNormalizeDocumentMarkdownFenceInsideScript(t *testing.T) {
 		t.Fatalf("prose after script was lost: %q", all.String())
 	}
 }
+
+func TestDiscNumberKeptBeforeTrailingText(t *testing.T) {
+	for _, stem := range []string{
+		"Dune - Disc 2 - Intro", "Dune - CD2 - Chapter One", "Book - Disc 2 - 01 Intro",
+		"Book Disc 2 01 Intro", "Dune CD2 Intro", "Book - Tape 2 - Side A",
+		"Dune - Disc 2 (Unabridged)", "Dune Disc 2 of 2", "Dune - CD2 - The Desert",
+	} {
+		if _, disc := stripAndExtractDisc(stem); disc != 2 {
+			t.Errorf("stripAndExtractDisc(%q) disc = %d, want 2", stem, disc)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"Dune Disc 1 of 2", "Dune Disc 2 of 2"},
+		{"Dune - CD1 - The Desert", "Dune - CD2 - The Desert"},
+	} {
+		first, _ := cleanAlbumAndDisc(pair[0], "", "")
+		second, _ := cleanAlbumAndDisc(pair[1], "", "")
+		if first != second {
+			t.Errorf("per-disc albums do not group: %q and %q", first, second)
+		}
+	}
+}

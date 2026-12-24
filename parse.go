@@ -87,9 +87,11 @@ var (
 	reBracketedDisc       = regexp.MustCompile(`(?i)(?:\s*[,\-–—]\s*|\s*)[\(\[\{]\s*(?:disc|disk|cd|tape)[ ._-]*0*([1-9]\d{0,2})\s*[\)\]\}]`)
 	reTrailingDisc        = regexp.MustCompile(`(?i)(?:^|\s*[,\-–—]\s*|\s+)(?:disc|disk|cd|tape)[ ._-]*0*([1-9]\d{0,2})\s*$`)
 	reInlineDisc          = regexp.MustCompile(`(?i)(?:^|[ ._/-]+)(?:disc|disk|cd|tape)[ ._-]*0*([1-9]\d{0,2})(?:$|[ ._/-]+)`)
-	reAfterDiscNumber     = regexp.MustCompile(`^\d{1,4}(?:$|\s*[-–—_.])`)
-	reLeadingDiscOnly     = regexp.MustCompile(`(?i)^(?:disc|disk|cd|tape)[ ._-]*0*[1-9]\d{0,2}(?:\b|_)`)
-	reTrailingStemPart    = regexp.MustCompile(`(?i)(?:(?:\s*[-–—]\s*|\s+)(?:part|chapter|disc|disk|cd|pt|ch)[ ._-]*\d{1,4}|\s*[-–—]\s*\d{1,3})\s*$`)
+	// "tape" between plain words, as in "The Tape 1 Mystery", is part of the
+	// title. Every other inline marker numbers a disc.
+	reTapeInTitle      = regexp.MustCompile(`(?i)[\pL\pN] +tape *\d{1,3} +\pL`)
+	reLeadingDiscOnly  = regexp.MustCompile(`(?i)^(?:disc|disk|cd|tape)[ ._-]*0*[1-9]\d{0,2}(?:\b|_)`)
+	reTrailingStemPart = regexp.MustCompile(`(?i)(?:(?:\s*[-–—]\s*|\s+)(?:part|chapter|disc|disk|cd|pt|ch)[ ._-]*\d{1,4}|\s*[-–—]\s*\d{1,3})\s*$`)
 	// A series-position folder segment: "Series Name 03", "Series Name #4",
 	// "Series Name Book 2", "Series Name BOOK 2", "Series Name 4.5". Captures
 	// (name, sequence). The "book" keyword is matched case-insensitively
@@ -994,7 +996,7 @@ func stripAndExtractDisc(s string) (string, int) {
 			}
 			cur = strings.TrimSpace(cur[:loc[0]])
 			changed = true
-		} else if loc := reInlineDisc.FindStringSubmatchIndex(cur); loc != nil && (loc[0] == 0 || reTrailingPartOrdinal.MatchString(cur[loc[1]:]) || reAfterDiscNumber.MatchString(cur[loc[1]:])) {
+		} else if loc := reInlineDisc.FindStringSubmatchIndex(cur); loc != nil && !reTapeInTitle.MatchString(cur) {
 			if disc == 0 {
 				disc = atoi(cur[loc[2]:loc[3]])
 			}
