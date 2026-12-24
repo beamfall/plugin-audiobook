@@ -419,12 +419,13 @@ func TestParseDirectoryPreservesFolderMetadataAndGuardsDiscStems(t *testing.T) {
 		t.Fatalf("abridgement conflict = (%q, %v), want (%q, true)", conflictReason, conflictHandled, RefusalConflictingAlbumTags)
 	}
 
-	// Shared ASIN alias list suppresses folder ASIN hint when ----:com.apple.itunes:asin tag is present.
+	// The shared ASIN alias list suppresses the folder's provider ID when the
+	// ----:com.apple.itunes:asin tag is present; search hints carry the tag's.
 	parsed, ok := parser.Parse(dir+"/01.mp3", sdk.ParseProbe{
 		HasAudio: true,
 		Tags:     map[string]string{"----:com.apple.itunes:asin": "B000000001"},
 	})
-	if !ok || parsed.Hints["asin"] != "" || parsed.ProviderIDs != nil || parsed.HintSource != sdk.ParseHintSourceNone {
+	if !ok || parsed.Hints["asin"] != "B000000001" || parsed.ProviderIDs != nil || parsed.HintSource != sdk.ParseHintSourceNone {
 		t.Fatalf("folder ASIN hint was not suppressed by iTunes ASIN tag: %+v", parsed.Hints)
 	}
 }

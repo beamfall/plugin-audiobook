@@ -26,7 +26,29 @@ func playerSpecs() []sdk.PlayerSpec {
 		Skip:   &sdk.PlayerSpecSkip{Back: intPtr(bookSkipSeconds), Forward: intPtr(bookSkipSeconds)},
 		Inputs: &sdk.PlayerSpecInputs{NextPrevious: "chapter"},
 		PlaybackOptions: &sdk.PlayerSpecPlaybackOptions{
-			SleepTimer: &sdk.PlayerSpecSleepTimerOption{EndOfChapter: boolPtr(true)},
+			Speed: &sdk.PlayerSpecSpeedOption{
+				Offered:  boolPtr(true),
+				Steps:    []float64{0.75, 1, 1.25, 1.5, 1.75, 2},
+				Default:  float64Ptr(1),
+				Remember: "per-item",
+			},
+			SleepTimer: &sdk.PlayerSpecSleepTimerOption{
+				Offered:        boolPtr(true),
+				PresetsMinutes: []int{5, 15, 30, 45, 60},
+				EndOfItem:      boolPtr(true),
+				EndOfChapter:   boolPtr(true),
+			},
+			TrimSilence: &sdk.PlayerSpecOption{Offered: boolPtr(true)},
+		},
+		Markers: &sdk.PlayerSpecMarkers{
+			Intro:   "offer-skip",
+			Recap:   "none",
+			Credits: "none",
+			Ad:      "none",
 		},
 	}}
+}
+
+func float64Ptr(value float64) *float64 {
+	return &value
 }

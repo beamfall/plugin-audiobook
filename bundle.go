@@ -113,16 +113,22 @@ func Bundle() sdk.Bundle {
 		},
 		LockableMediaFields: []string{
 			"title",
+			"sortTitle",
 			"summary",
 			"year",
-			"media.narrator",
-			"media.publisher",
-			"media.isbn",
-			"media.asin",
-			"media.subtitle",
-			"media.language",
-			"media.abridged",
-			"media.release-date",
+			sdk.MediaFieldKeyPrefix + "subtitle",
+			sdk.MediaFieldKeyPrefix + "narrator",
+			sdk.MediaFieldKeyPrefix + "publisher",
+			sdk.MediaFieldKeyPrefix + "isbn",
+			sdk.MediaFieldKeyPrefix + "asin",
+			sdk.MediaFieldKeyPrefix + "language",
+			sdk.MediaFieldKeyPrefix + "abridged",
+			sdk.MediaFieldKeyPrefix + "release-date",
+		},
+		MediaSubtitle: []sdk.LocaleString{
+			{"en": "Book {sequence}", "fr": "Tome {sequence}"},
+			{"en": "{subtitle}", "fr": "{subtitle}"},
+			{"en": "Narrated by {narrator}", "fr": "Lu par {narrator}"},
 		},
 		EntityKinds: []sdk.EntityKind{
 			{
@@ -263,6 +269,40 @@ func Bundle() sdk.Bundle {
 				DefaultSortKey: &sdk.SortKeySpec{SortKey: "title"},
 			},
 		}}},
+		// Home row candidates (ADR-0251 §3.4). Continue Listening and Next in
+		// Series are Suggested for the default Home; Recently Added is offered
+		// in the row catalog.
+		HomeRows: []sdk.HomeRowSpec{
+			{
+				SectionSpec: sdk.SectionSpec{
+					ID:          "continue-listening",
+					Kind:        "shelf",
+					Title:       sdk.LocaleString{"en": "Continue Listening", "fr": "Reprendre l'écoute"},
+					ArtworkSlot: "poster",
+					Source:      sdk.SourceSpec{Kind: "continue-watching"},
+				},
+				Suggested: true,
+			},
+			{
+				SectionSpec: sdk.SectionSpec{
+					ID:          "next-in-series",
+					Kind:        "shelf",
+					Title:       sdk.LocaleString{"en": "Next in Series", "fr": "Suite de la série"},
+					ArtworkSlot: "poster",
+					Source:      sdk.SourceSpec{Kind: "next-up"},
+				},
+				Suggested: true,
+			},
+			{
+				SectionSpec: sdk.SectionSpec{
+					ID:          "recently-added",
+					Kind:        "shelf",
+					Title:       sdk.LocaleString{"en": "Recently Added", "fr": "Ajouts récents"},
+					ArtworkSlot: "poster",
+					Source:      sdk.SourceSpec{Kind: "recently-added"},
+				},
+			},
+		},
 		// Official/open scrapers only — no Audible, no Audnexus: Audible has no
 		// public API, and an operator who wants another source adds their own
 		// scraper (scrapers are declarative data). iTunes and Open Library are

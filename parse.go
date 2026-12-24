@@ -131,6 +131,10 @@ const discStride = 10000
 //   - PartGroup — the leaf folder key for ordered Parts when Index is known;
 //     for a disc subfolder, its parent (the book folder).
 func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool) {
+	return parseFile(path, probe, sdk.ParseContext{})
+}
+
+func parseFile(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk.ParsedMedia, bool) {
 	var parsed sdk.ParsedMedia
 
 	base := filepath.Base(path)
@@ -158,6 +162,16 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 	} else if rawAlbum != "" {
 		parsed.Title = cleanAlbumTitle(rawAlbum, author, bookParentFolder(dir, parsed.Sequence))
 	}
+	// A matching album can confirm a numeric filename is the title even
+	// when we don't need the folder fallback. Keep disc folders separate.
+	trimmedStem := strings.TrimSpace(stemClean)
+	bareNumeric := reDigitsOnly.MatchString(trimmedStem)
+	isAuthorFolder := false
+	var folderTitle string
+	if parsed.Title == "" || (disc == 0 && bareNumeric && parsed.Title == trimmedStem) {
+		folderTitle = cleanBookFolderTitle(leafFolder, author, bookParentFolder(dir, parsed.Sequence))
+		isAuthorFolder = folderIsAuthor(folderTitle, tags)
+	}
 	if parsed.Title == "" {
 		// No album tag: the leaf folder usually names the book (the
 		// "Author/Series ##/Title/" convention). Two exceptions fall back to the
@@ -166,15 +180,16 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 		// file sits directly in the AUTHOR folder — proven when an author tag
 		// (album_artist/artist) matches the leaf folder, so the folder is the
 		// author and the title lives in the filename.
-		folder := cleanBookFolderTitle(leafFolder, author, bookParentFolder(dir, parsed.Sequence))
-		if folder == "" || folderIsAuthor(folder, tags) {
+		if folderTitle == "" || isAuthorFolder {
 			stemTitle := strings.TrimSpace(reTrailingStemPart.ReplaceAllString(stemClean, ""))
 			if stemTitle == "" {
 				stemTitle = stemClean
 			}
-			parsed.Title = firstNonEmpty(cleanName(stripLeadingOrdinal(stemTitle)), folder)
+			// Preserve an all-digit title (e.g. "1984.m4b") rather than
+			// stripping it to "" and falling back to the author folder name.
+			parsed.Title = firstNonEmpty(cleanName(stripLeadingOrdinal(stemTitle)), cleanName(stemTitle), folderTitle)
 		} else {
-			parsed.Title = folder
+			parsed.Title = folderTitle
 		}
 	}
 
@@ -195,7 +210,13 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 		parsed.Index = fnDiscOrd
 		parsed.PartGroup = filepath.Clean(dir)
 	}
-	if parsed.PartGroup == "" && !reLeadingDiscOnly.MatchString(stem) {
+	// A numeric stem can name a standalone book, but in a multi-file
+	// directory it supplies the part number even in a flat author layout.
+	rootTitle := context.DirectoryMediaFileCount == sdk.DirectoryMediaFileCountSingle &&
+		cleanName(leafFolder) == "" && parsed.Title == trimmedStem
+	bareNumericFlatTitle := bareNumeric && (isAuthorFolder || rootTitle) &&
+		context.DirectoryMediaFileCount != sdk.DirectoryMediaFileCountMultiple
+	if parsed.PartGroup == "" && !bareNumericFlatTitle && !reLeadingDiscOnly.MatchString(stem) {
 		if m := reLeadingOrdinal.FindStringSubmatch(stem); m != nil {
 			if n := atoi(m[1]); validTrack(n, effDisc) {
 				parsed.Index = n
@@ -241,6 +262,7 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 	if parsed.Year == 0 {
 		parsed.Year = folder.Year
 	}
+	parsed.Hints = scoringHints(folder, tags)
 	setFolderIDs(&parsed, folderHints(folder, tags))
 
 	if parsed.Title == "" {
@@ -255,12 +277,31 @@ func (p *Parser) Parse(path string, probe sdk.ParseProbe) (sdk.ParsedMedia, bool
 // ParseDirectory so partial tags and author-prefixed/unnumbered siblings stay
 // grouped as one book.
 func (p *Parser) ParseWithContext(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk.ParsedMedia, bool) {
-	parsed, ok := p.Parse(path, probe)
+	parsed, ok := parseFile(path, probe, context)
 	if context.DirectoryMediaFileCount == sdk.DirectoryMediaFileCountSingle && ok {
+		dir, disc := bookDir(filepath.Dir(path))
 		// A rescan parses an unchanged single-file folder without its tags,
 		// so a lone file in a disc folder is ordered by the disc alone.
-		if _, disc := bookDir(filepath.Dir(path)); disc > 0 {
+		if disc > 0 {
 			parsed.Index = disc * discStride
+		} else {
+			stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+			leafFolder := filepath.Base(dir)
+			// Single counts only direct files. Keep explicit tracks for books
+			// spanning subfolders, except a tag echoing the numeric title
+			// itself ("1984/1984.m4b" with track=1984) without a track total.
+			track, total := trackTag(probe.Tags)
+			echoesTitle := reDigitsOnly.MatchString(stem) && track == stem && total == ""
+			if (!validTrack(atoi(track), 0) || echoesTitle) &&
+				effectiveDisc(0, stem, probe.Tags) == 0 &&
+				strings.EqualFold(cleanName(stem), cleanName(leafFolder)) &&
+				!reFilenameDiscTrack.MatchString(stem) &&
+				!reTrailingPartOrdinal.MatchString(stem) &&
+				!reKeywordOrdinalOnly.MatchString(stem) {
+				parsed.Index = 0
+				parsed.IndexEnd = 0
+				parsed.PartGroup = ""
+			}
 		}
 	}
 	if context.DirectoryMediaFileCount != sdk.DirectoryMediaFileCountMultiple || !ok {
@@ -286,7 +327,7 @@ const (
 // it accepts it or when Parse itself finds no title. Core discovers it through
 // a consumer-owned interface to log and store the refusal reason.
 func (p *Parser) ContextRefusalReason(path string, probe sdk.ParseProbe, context sdk.ParseContext) string {
-	parsed, ok := p.Parse(path, probe)
+	parsed, ok := parseFile(path, probe, context)
 	if context.DirectoryMediaFileCount != sdk.DirectoryMediaFileCountMultiple || !ok {
 		return ""
 	}
@@ -542,7 +583,8 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 	if year == 0 {
 		year = folder.Year
 	}
-	hints := folderHints(folder, dirTags)
+	ids := folderHints(folder, dirTags)
+	hints := scoringHints(folder, dirTags)
 
 	groupKey := filepath.Clean(book)
 	out := make(map[string]sdk.ParsedMedia, len(entries))
@@ -558,8 +600,9 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 			Year:      year,
 			Index:     idx,
 			PartGroup: groupKey,
+			Hints:     maps.Clone(hints),
 		}
-		setFolderIDs(&parsed, hints)
+		setFolderIDs(&parsed, ids)
 		out[e.path] = parsed
 	}
 	return out, "", true
@@ -660,18 +703,18 @@ func mergedDirectoryTags(paths []string, probes map[string]sdk.ParseProbe) map[s
 	return merged
 }
 
-// Keep search hints independent from the provider IDs used for direct lookup.
+// ProviderIDs drive direct lookup and carry only folder evidence; Hints are
+// for search and scoring.
 func setFolderIDs(parsed *sdk.ParsedMedia, hints map[string]string) {
 	if len(hints) != 0 {
-		parsed.Hints = maps.Clone(hints)
 		parsed.ProviderIDs = maps.Clone(hints)
 		parsed.HintSource = sdk.ParseHintSourceFilename
 	}
 }
 
-// folderHints carries the folder's ASIN and ISBN as identification search
-// hints, each only when no embedded tag names one: core lets a parser hint
-// win over a tag, so the folder must defer here.
+// folderHints carries the folder's ASIN and ISBN as direct-lookup provider
+// IDs, each only when no embedded tag names one: core lets a parser hint win
+// over a tag, so the folder must defer here.
 func folderHints(folder folderName, tags map[string]string) map[string]string {
 	var hints map[string]string
 	add := func(key, value string, tagKeys ...string) {
@@ -685,6 +728,38 @@ func folderHints(folder folderName, tags map[string]string) map[string]string {
 	}
 	add("asin", folder.ASIN, asinTagKeys...)
 	add("isbn", folder.ISBN, "isbn")
+	return hints
+}
+
+// Core prefers parser hints to tags. Resolve embedded aliases before folder
+// defaults, and skip invalid values individually so other hints survive.
+func scoringHints(folder folderName, tags map[string]string) map[string]string {
+	var hints map[string]string
+	add := func(key, value string) {
+		if value == "" || !utf8.ValidString(value) {
+			return
+		}
+		if hints == nil {
+			hints = map[string]string{}
+		}
+		hints[key] = value
+		if sdk.ValidateParseHints(sdk.ParsedMedia{Hints: hints}) != nil {
+			delete(hints, key)
+		}
+	}
+	asin := firstNonEmpty(tagValue(tags, asinTagKeys...), folder.ASIN)
+	if reFolderASIN.MatchString(strings.ToUpper(asin)) {
+		add("asin", asin)
+	}
+	isbn := firstNonEmpty(tagValue(tags, "isbn"), folder.ISBN)
+	if normalizedISBN(isbn) != "" {
+		add("isbn", isbn)
+	}
+	add("author", tagValue(tags, "album_artist", "artist", "author"))
+	add("narrator", tagValue(tags, "narrator", "composer"))
+	if len(hints) == 0 {
+		return nil
+	}
 	return hints
 }
 

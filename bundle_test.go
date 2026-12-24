@@ -557,3 +557,76 @@ func TestITunesAudiobookSearchAndLookupMapping(t *testing.T) {
 		t.Errorf("EntityMaps = %+v, want %+v", spec.EntityMaps, wantEntities)
 	}
 }
+
+func TestBundleLockableMediaFieldsAndSubtitle(t *testing.T) {
+	b := Bundle()
+	wantLockable := []string{
+		"title",
+		"sortTitle",
+		"summary",
+		"year",
+		sdk.MediaFieldKeyPrefix + "subtitle",
+		sdk.MediaFieldKeyPrefix + "narrator",
+		sdk.MediaFieldKeyPrefix + "publisher",
+		sdk.MediaFieldKeyPrefix + "isbn",
+		sdk.MediaFieldKeyPrefix + "asin",
+		sdk.MediaFieldKeyPrefix + "language",
+		sdk.MediaFieldKeyPrefix + "abridged",
+		sdk.MediaFieldKeyPrefix + "release-date",
+	}
+	if !reflect.DeepEqual(b.LockableMediaFields, wantLockable) {
+		t.Errorf("LockableMediaFields = %v, want %v", b.LockableMediaFields, wantLockable)
+	}
+	if len(b.MediaSubtitle) == 0 {
+		t.Fatal("MediaSubtitle is empty")
+	}
+	gotEN := sdk.RenderMediaSubtitle(b.MediaSubtitle, "en", func(name string) (string, bool) {
+		switch name {
+		case "sequence":
+			return "2", true
+		case "narrator":
+			return "Michael Kramer", true
+		default:
+			return "", false
+		}
+	})
+	if want := "Book 2 · Narrated by Michael Kramer"; gotEN != want {
+		t.Errorf("RenderMediaSubtitle(en) = %q, want %q", gotEN, want)
+	}
+	gotFR := sdk.RenderMediaSubtitle(b.MediaSubtitle, "fr", func(name string) (string, bool) {
+		if name == "sequence" {
+			return "2", true
+		}
+		return "", false
+	})
+	if want := "Tome 2"; gotFR != want {
+		t.Errorf("RenderMediaSubtitle(fr) = %q, want %q", gotFR, want)
+	}
+}
+
+func TestBundleHomeRows(t *testing.T) {
+	b := Bundle()
+	sdktest.RunBundleConformance(t, b)
+
+	if len(b.HomeRows) != 3 {
+		t.Fatalf("len(HomeRows) = %d, want 3", len(b.HomeRows))
+	}
+	suggested := 0
+	for _, row := range b.HomeRows {
+		if row.Suggested {
+			suggested++
+		}
+	}
+	if suggested != 2 {
+		t.Fatalf("Suggested HomeRows = %d, want 2 (ADR-0251 §3.4)", suggested)
+	}
+	if b.HomeRows[0].ID != "continue-listening" || !b.HomeRows[0].Suggested {
+		t.Errorf("HomeRows[0] = %+v, want suggested continue-listening", b.HomeRows[0])
+	}
+	if b.HomeRows[1].ID != "next-in-series" || !b.HomeRows[1].Suggested {
+		t.Errorf("HomeRows[1] = %+v, want suggested next-in-series", b.HomeRows[1])
+	}
+	if b.HomeRows[2].ID != "recently-added" || b.HomeRows[2].Suggested {
+		t.Errorf("HomeRows[2] = %+v, want non-suggested recently-added", b.HomeRows[2])
+	}
+}
