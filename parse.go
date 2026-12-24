@@ -175,6 +175,9 @@ func parseFile(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk
 		folderTitle = cleanBookFolderTitle(leafFolder, author, bookParentFolder(dir, parsed.Sequence))
 		isAuthorFolder = folderIsAuthor(folderTitle, tags)
 	}
+	if book, ok := generatedBook(path); ok && parsed.Title == "" {
+		parsed.Title = book.Title
+	}
 	if parsed.Title == "" {
 		// No album tag: the leaf folder usually names the book (the
 		// "Author/Series ##/Title/" convention). Two exceptions fall back to the
@@ -439,6 +442,8 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		title = cleanBookFolderTitle(leafFolder, "", parentFolder)
 	} else if firstAlbumKey != "" {
 		title = albumTitles[firstAlbumKey]
+	} else if generated, ok := generatedBook(paths[0]); ok {
+		title = generated.Title
 	} else {
 		folder := cleanBookFolderTitle(leafFolder, dirAuthor, parentFolder)
 		if folder == "" || folderIsAuthor(folder, map[string]string{"artist": dirAuthor}) {
@@ -659,6 +664,9 @@ func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.Parse
 	if narrator := firstNonEmpty(tagValue(probe.Tags, "narrator", "composer"), strings.Join(folder.Narrators, ", ")); narrator != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "narrator", Text: narrator})
 	}
+	if authors := authorNames(bookCredits(lowerKeys(probe.Tags), folder)); authors != "" {
+		fields = append(fields, sdk.ParsedTextField{Name: "author", Text: authors})
+	}
 	if isbn := firstNonEmpty(tagValue(probe.Tags, "isbn"), folder.ISBN); isbn != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "isbn", Text: isbn})
 	}
@@ -670,6 +678,9 @@ func (p *Parser) ParseMediaFields(path string, probe sdk.ParseProbe) []sdk.Parse
 	}
 	if language := tagValue(probe.Tags, "language", "tlan", "----:com.apple.itunes:language"); language != "" {
 		fields = append(fields, sdk.ParsedTextField{Name: "language", Text: language})
+	}
+	if publisher := tagValue(probe.Tags, "publisher", "tpub", "----:com.apple.itunes:publisher"); publisher != "" {
+		fields = append(fields, sdk.ParsedTextField{Name: "publisher", Text: publisher})
 	}
 	return fields
 }
@@ -870,6 +881,8 @@ func cleanSeriesSegment(raw string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(raw, "_", " ")), " ")
 }
 
+const seriesFolderPrefix = "Series - "
+
 // seriesFromFolder reads the "Author/Series ##/Title/file" convention: the
 // segment above the book folder names the series and carries its position.
 // That is path's grandparent, or one level higher for a disc subfolder
@@ -879,6 +892,15 @@ func cleanSeriesSegment(raw string) string {
 func seriesFromFolder(path string) (name, sequence string) {
 	book, _ := bookDir(filepath.Dir(path))
 	segment := filepath.Base(filepath.Dir(book))
+	// The series-aware preset groups books under one marked folder and
+	// sorts them by the optional position at the start of each book folder.
+	if series, ok := strings.CutPrefix(segment, seriesFolderPrefix); ok {
+		position, _, found := strings.Cut(filepath.Base(book), " - ")
+		if m := reFolderSequenceSegment.FindStringSubmatch(position); found && m != nil {
+			return strings.TrimSpace(series), m[1]
+		}
+		return strings.TrimSpace(series), ""
+	}
 	m := reSeriesFolder.FindStringSubmatch(cleanSeriesSegment(segment))
 	if m == nil {
 		return "", ""
@@ -923,7 +945,7 @@ func tagValue(tags map[string]string, keys ...string) string {
 
 func bookParentFolder(book, seq string) string {
 	parent := filepath.Base(filepath.Dir(book))
-	if seq != "" {
+	if seq != "" || strings.HasPrefix(parent, seriesFolderPrefix) {
 		if gp := filepath.Base(filepath.Dir(filepath.Dir(book))); gp != "" && gp != "." && gp != string(filepath.Separator) {
 			return gp
 		}

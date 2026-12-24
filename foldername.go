@@ -339,9 +339,65 @@ func authorKey(s string) string {
 	return strings.ToLower(s)
 }
 
+var (
+	rePresetPart     = regexp.MustCompile(` - Part \d{2,}$`)
+	rePresetSuffix   = regexp.MustCompile(`^(?: \(\d{4}\))?(?: \(Read by .+\))?$`)
+	rePresetPosition = regexp.MustCompile(`^\d{2,}(?:\.\d+)? - `)
+)
+
+const unknownAuthorFolder = "Unknown Author"
+
+// generatedBook recognizes the layout of the naming presets, where the file
+// name repeats the title that the book folder carries after the author. The
+// repeat marks where the title starts and ends, so a title holding " - " (as
+// "Dune: Messiah" renders) is not split into title and subtitle.
+func generatedBook(path string) (folderName, bool) {
+	dir, disc := bookDir(filepath.Dir(path))
+	if disc > 0 {
+		return folderName{}, false
+	}
+	name, parent := filepath.Base(dir), filepath.Dir(dir)
+	series := strings.HasPrefix(filepath.Base(parent), seriesFolderPrefix)
+	if series {
+		parent = filepath.Dir(parent)
+	}
+	author := filepath.Base(parent)
+	names := []string{name}
+	if loc := rePresetPosition.FindStringIndex(name); series && loc != nil {
+		names = []string{name[loc[1]:], name}
+	}
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	for _, rest := range names {
+		var out folderName
+		if author != unknownAuthorFolder {
+			after, ok := strings.CutPrefix(rest, author)
+			if !ok {
+				continue
+			}
+			// A folder loses the trailing dot of "Jr."; the prefix keeps it.
+			if rest, ok = strings.CutPrefix(strings.TrimLeft(after, "."), " - "); !ok {
+				continue
+			}
+			out.Authors = splitFolderAuthors(author)
+		}
+		for _, title := range []string{stem, rePresetPart.ReplaceAllString(stem, "")} {
+			suffix, ok := strings.CutPrefix(rest, title)
+			if ok && title != "" && rePresetSuffix.MatchString(suffix) {
+				out.Title = title
+				out.takeGroups(suffix)
+				return out, true
+			}
+		}
+	}
+	return folderName{}, false
+}
+
 // folderEvidence parses the book folder that holds path, with the parent
 // folder as the author candidate.
 func folderEvidence(path string, tags map[string]string) folderName {
+	if book, ok := generatedBook(path); ok {
+		return book
+	}
 	dir, _ := bookDir(filepath.Dir(path))
 	_, sequence := seriesFromFolder(path)
 	return parseFolderName(filepath.Base(dir), tagValue(tags, "album_artist", "artist", "author"), bookParentFolder(dir, sequence))

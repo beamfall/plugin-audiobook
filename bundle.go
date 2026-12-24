@@ -26,12 +26,13 @@ const openLibraryMaxAuthorLookups = 16
 // Bundle returns the Audiobook plugin's declarative contribution.
 func Bundle() sdk.Bundle {
 	return sdk.Bundle{
-		ID:          "audiobook",
-		Version:     "0.1.4",
-		SDKFloor:    "0.7.1",
-		SDKCeiling:  "0.7.1",
-		PlayerSpecs: playerSpecs(),
-		DisplayName: sdk.LocaleString{"en": "Audiobooks", "fr": "Livres audio"},
+		ID:             "audiobook",
+		Version:        "0.1.4",
+		SDKFloor:       "0.7.1",
+		SDKCeiling:     "0.7.1",
+		PlayerSpecs:    playerSpecs(),
+		FileManagement: fileManagementSpec(),
+		DisplayName:    sdk.LocaleString{"en": "Audiobooks", "fr": "Livres audio"},
 		// An audiobook is one Media — display label only, never a schema
 		// identifier.
 		MediaLabel:   sdk.LocaleString{"en": "Audiobook", "fr": "Livre audio"},
@@ -82,6 +83,8 @@ func Bundle() sdk.Bundle {
 		// fills the text Media field, and MapHydration adds narrator Person credits.
 		// ISBN/ASIN are identification keys the scrapers look up against.
 		MediaFields: []sdk.FieldSpec{
+			{Name: "author", Type: "text",
+				Label: sdk.LocaleString{"en": "Author", "fr": "Auteur"}},
 			{Name: "narrator", Type: "text", Filterable: true,
 				Label: sdk.LocaleString{"en": "Narrator", "fr": "Narrateur"}},
 			{Name: "publisher", Type: "text",
@@ -117,6 +120,7 @@ func Bundle() sdk.Bundle {
 			"summary",
 			"year",
 			sdk.MediaFieldKeyPrefix + "subtitle",
+			sdk.MediaFieldKeyPrefix + "author",
 			sdk.MediaFieldKeyPrefix + "narrator",
 			sdk.MediaFieldKeyPrefix + "publisher",
 			sdk.MediaFieldKeyPrefix + "isbn",
@@ -331,15 +335,17 @@ func Bundle() sdk.Bundle {
 				CandidateIDPath: "collectionId",
 				LookupTemplate:  "/lookup?id={id}",
 				SearchFieldMap: map[string]string{
-					"title":   "collectionName",
-					"summary": "description",
-					"year":    "releaseDate",
+					"title":        "collectionName",
+					"media.author": "artistName",
+					"summary":      "description",
+					"year":         "releaseDate",
 				},
 				SearchArtworkMap: map[string]string{
 					"poster": "artworkUrl100",
 				},
 				FieldMap: map[string]string{
-					"title": "results.0.collectionName",
+					"title":        "results.0.collectionName",
+					"media.author": "results.0.artistName",
 					// description is occasional on the audiobook endpoint.
 					"summary": "results.0.description",
 					// releaseDate is ISO-8601 → year transform.
@@ -368,7 +374,9 @@ func Bundle() sdk.Bundle {
 				// {"items": [{id, volumeInfo: {title, subtitle, description, publishedDate,
 				// language, authors:[…], categories:[…], imageLinks:{thumbnail}}}, …]}. The
 				// chosen item's id feeds GET /volumes/{id} (same volumeInfo
-				// shape), so one FieldMap serves both legs.
+				// shape), so one FieldMap serves both legs. media.author is not
+				// mapped: a FieldMap path reads one scalar, and writing back only
+				// the first of several authors would drop the rest.
 				ID:              "google-books",
 				DisplayName:     sdk.L("Google Books"),
 				Kind:            "http-json",

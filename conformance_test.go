@@ -475,7 +475,7 @@ func TestParseMediaFieldsConformance(t *testing.T) {
 				"composer": "Some Composer",
 				"artist":   "Some Artist",
 			}},
-			Want: []sdk.ParsedTextField{{Name: "narrator", Text: "Michael Kramer"}},
+			Want: []sdk.ParsedTextField{{Name: "narrator", Text: "Michael Kramer"}, {Name: "author", Text: "Some Artist"}},
 		},
 		{
 			Name: "no narrator tag: composer is the fallback narrator source",
@@ -483,7 +483,7 @@ func TestParseMediaFieldsConformance(t *testing.T) {
 				"composer": "Some Composer",
 				"artist":   "Some Artist",
 			}},
-			Want: []sdk.ParsedTextField{{Name: "narrator", Text: "Some Composer"}},
+			Want: []sdk.ParsedTextField{{Name: "narrator", Text: "Some Composer"}, {Name: "author", Text: "Some Artist"}},
 		},
 		{
 			// Regression: no narrator or composer tag,
@@ -495,17 +495,17 @@ func TestParseMediaFieldsConformance(t *testing.T) {
 			// field.
 			Name:  "no narrator or composer tag: artist alone is not a narrator source",
 			Probe: sdk.ParseProbe{Tags: map[string]string{"artist": "Some Artist"}},
-			Want:  nil,
+			Want:  []sdk.ParsedTextField{{Name: "author", Text: "Some Artist"}},
 		},
 		{
 			// Regression: an album_artist (author) tag alone must NOT be picked
 			// up as narrator — ParseMediaFields reads only
-			// narrator/composer/artist, never album_artist. This pins the
+			// narrator/composer for the narrator field. This pins the
 			// artist-vs-narrator distinction: author metadata must never leak
 			// into the narrator field.
 			Name:  "album_artist tag alone is not a narrator source",
 			Probe: sdk.ParseProbe{Tags: map[string]string{"album_artist": "Brandon Sanderson"}},
-			Want:  nil,
+			Want:  []sdk.ParsedTextField{{Name: "author", Text: "Brandon Sanderson"}},
 		},
 		{
 			Name:  "no relevant tags: nil, not empty slice",
@@ -518,9 +518,9 @@ func TestParseMediaFieldsConformance(t *testing.T) {
 			Want:  nil,
 		},
 		{
-			Name:  "blank narrator tag with only artist present: nil, artist is not a fallback",
+			Name:  "blank narrator tag with only artist present: author only",
 			Probe: sdk.ParseProbe{Tags: map[string]string{"narrator": "   ", "artist": "Some Artist"}},
-			Want:  nil,
+			Want:  []sdk.ParsedTextField{{Name: "author", Text: "Some Artist"}},
 		},
 	}
 	for _, v := range vectors {

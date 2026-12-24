@@ -124,10 +124,10 @@ func TestFolderGrammarRanksBelowTags(t *testing.T) {
 		t.Fatalf("tagged Parse year/hints = %d %v, want tag year and tag ASIN", tagged.Year, tagged.Hints)
 	}
 
-	if got := p.ParseMediaFields(path, sdk.ParseProbe{}); len(got) != 1 || got[0].Text != "Sam Devereaux" {
+	if got := p.ParseMediaFields(path, sdk.ParseProbe{}); len(got) != 2 || got[0].Text != "Sam Devereaux" || got[1].Text != "Thomas Erikson" {
 		t.Fatalf("untagged ParseMediaFields = %+v", got)
 	}
-	if got := p.ParseMediaFields(path, sdk.ParseProbe{Tags: map[string]string{"narrator": "Tag Narrator"}}); len(got) != 1 || got[0].Text != "Tag Narrator" {
+	if got := p.ParseMediaFields(path, sdk.ParseProbe{Tags: map[string]string{"narrator": "Tag Narrator"}}); len(got) != 2 || got[0].Text != "Tag Narrator" || got[1].Text != "Thomas Erikson" {
 		t.Fatalf("tagged ParseMediaFields = %+v", got)
 	}
 

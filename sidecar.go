@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // SidecarSignatureField is the declared text Media field Core's sidecar seam
@@ -36,7 +37,8 @@ const maxSidecarBytes = 1 << 20
 
 var errSidecarTooLarge = errors.New("audiobook sidecar too large")
 
-// SidecarField is one text Media field a sidecar sets.
+// SidecarField carries a Media value in its canonical text form, including
+// "true"/"false" for abridged and YYYY-MM-DD for release-date.
 type SidecarField struct {
 	Name string
 	Text string
@@ -80,6 +82,8 @@ type sidecarSeries struct {
 // sidecarValues are the values one sidecar source supplies.
 type sidecarValues struct {
 	title, summary, publisher, isbn string
+	subtitle, asin, language        string
+	abridged, releaseDate           string
 	year                            int
 	authors, narrators, genres      []string
 	series                          []sidecarSeries
@@ -238,8 +242,16 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 		merged.summary = firstNonEmpty(merged.summary, source.summary)
 		merged.publisher = firstNonEmpty(merged.publisher, source.publisher)
 		merged.isbn = firstNonEmpty(merged.isbn, source.isbn)
+		merged.subtitle = firstNonEmpty(merged.subtitle, source.subtitle)
+		merged.asin = firstNonEmpty(merged.asin, source.asin)
+		merged.language = firstNonEmpty(merged.language, source.language)
+		merged.abridged = firstNonEmpty(merged.abridged, source.abridged)
 		if merged.year == 0 {
 			merged.year = source.year
+		}
+		// A lower-priority date may refine a year but must not contradict it.
+		if source.year == merged.year {
+			merged.releaseDate = firstNonEmpty(merged.releaseDate, source.releaseDate)
 		}
 		if len(merged.authors) == 0 {
 			merged.authors = source.authors
@@ -260,16 +272,22 @@ func mergeSidecarValues(sources []sidecarValues) SidecarHydration {
 	for _, entry := range parsePeople(narrators, RoleNarrator) {
 		names = append(names, entry.name)
 	}
+	out.Relations = credits(map[string]string{"author": strings.Join(merged.authors, "; "), "narrator": narrators})
 	for _, field := range []SidecarField{
+		{Name: "author", Text: authorNames(out.Relations)},
 		{Name: "narrator", Text: strings.Join(names, ", ")},
 		{Name: "publisher", Text: merged.publisher},
 		{Name: "isbn", Text: merged.isbn},
+		{Name: "subtitle", Text: merged.subtitle},
+		{Name: "asin", Text: merged.asin},
+		{Name: "language", Text: merged.language},
+		{Name: "abridged", Text: merged.abridged},
+		{Name: "release-date", Text: merged.releaseDate},
 	} {
 		if field.Text != "" {
 			out.MediaFields = append(out.MediaFields, field)
 		}
 	}
-	out.Relations = credits(map[string]string{"author": strings.Join(merged.authors, "; "), "narrator": narrators})
 	for _, series := range merged.series {
 		if relation, ok := seriesRelation(map[string]string{"series": series.name, "series-part": series.sequence}, "", folderName{}); ok {
 			out.Relations = append(out.Relations, relation)
@@ -296,15 +314,21 @@ var (
 // a book. List fields accept a string, a string list or a list of objects
 // with a name (and, for series, a sequence).
 type absMetadata struct {
-	Title         string          `json:"title"`
-	Authors       json.RawMessage `json:"authors"`
-	Narrators     json.RawMessage `json:"narrators"`
-	Series        json.RawMessage `json:"series"`
-	Genres        json.RawMessage `json:"genres"`
-	PublishedYear json.RawMessage `json:"publishedYear"`
-	Publisher     string          `json:"publisher"`
-	Description   string          `json:"description"`
-	ISBN          string          `json:"isbn"`
+	Title          string          `json:"title"`
+	Authors        json.RawMessage `json:"authors"`
+	Narrators      json.RawMessage `json:"narrators"`
+	Series         json.RawMessage `json:"series"`
+	SeriesSequence json.RawMessage `json:"seriesSequence"`
+	Genres         json.RawMessage `json:"genres"`
+	PublishedYear  json.RawMessage `json:"publishedYear"`
+	PublishedDate  json.RawMessage `json:"publishedDate"`
+	Abridged       json.RawMessage `json:"abridged"`
+	Publisher      string          `json:"publisher"`
+	Description    string          `json:"description"`
+	ISBN           string          `json:"isbn"`
+	Subtitle       json.RawMessage `json:"subtitle"`
+	ASIN           json.RawMessage `json:"asin"`
+	Language       json.RawMessage `json:"language"`
 }
 
 func parseMetadataJSON(data []byte) (sidecarValues, error) {
@@ -317,15 +341,24 @@ func parseMetadataJSON(data []byte) (sidecarValues, error) {
 		summary:   cleanSidecarHTML(doc.Description),
 		publisher: strings.TrimSpace(doc.Publisher),
 		isbn:      strings.TrimSpace(doc.ISBN),
-		year:      sidecarYear(jsonScalar(doc.PublishedYear)),
+		subtitle:  jsonScalar(doc.Subtitle),
+		asin:      jsonScalar(doc.ASIN),
+		language:  jsonScalar(doc.Language),
+		abridged:  sidecarAbridged(firstNonEmpty(jsonScalar(doc.Abridged), string(doc.Abridged))),
 		authors:   names(jsonEntries(doc.Authors)),
 		narrators: names(jsonEntries(doc.Narrators)),
 		genres:    names(jsonEntries(doc.Genres)),
 	}
-	for _, entry := range jsonEntries(doc.Series) {
+	values.addDate(jsonScalar(doc.PublishedDate))
+	values.addDate(jsonScalar(doc.PublishedYear))
+	topSeq := jsonScalar(doc.SeriesSequence)
+	rawSeries := jsonEntries(doc.Series)
+	for i, entry := range rawSeries {
 		if entry.sequence == "" {
 			if m := reSidecarSeries.FindStringSubmatch(entry.name); m != nil {
 				entry = sidecarSeries{name: m[1], sequence: strings.TrimSpace(m[2])}
+			} else if i == 0 && topSeq != "" {
+				entry.sequence = topSeq
 			}
 		}
 		if entry.name = strings.TrimSpace(entry.name); entry.name != "" {
@@ -386,6 +419,33 @@ func jsonScalar(raw json.RawMessage) string {
 	return ""
 }
 
+func sidecarAbridged(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1", "yes", "abridged":
+		return "true"
+	case "false", "0", "no", "unabridged":
+		return "false"
+	}
+	return ""
+}
+
+func (v *sidecarValues) addDate(raw string) {
+	year := sidecarYear(raw)
+	if year == 0 || v.year != 0 && v.year != year {
+		return
+	}
+	v.year = year
+	if v.releaseDate != "" {
+		return
+	}
+	for _, layout := range []string{time.DateOnly, time.RFC3339} {
+		if date, err := time.Parse(layout, raw); err == nil {
+			v.releaseDate = date.Format(time.DateOnly)
+			return
+		}
+	}
+}
+
 func sidecarYear(raw string) int {
 	if m := reSidecarYear.FindStringSubmatch(raw); m != nil {
 		return atoi(m[1])
@@ -439,6 +499,10 @@ func parseOPF(data []byte) (sidecarValues, error) {
 		}
 		if start.Name.Local == "meta" {
 			switch strings.ToLower(xmlAttr(start, "name")) {
+			case "abridged":
+				values.abridged = firstNonEmpty(values.abridged, sidecarAbridged(xmlAttr(start, "content")))
+			case "calibre:subtitle":
+				values.subtitle = firstNonEmpty(values.subtitle, strings.TrimSpace(xmlAttr(start, "content")))
 			case "calibre:series":
 				series.name = strings.TrimSpace(xmlAttr(start, "content"))
 			case "calibre:series_index":
@@ -446,7 +510,7 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			}
 			continue
 		}
-		if !slices.Contains([]string{"title", "creator", "description", "publisher", "date", "identifier", "subject"}, start.Name.Local) {
+		if !slices.Contains([]string{"title", "creator", "description", "publisher", "date", "identifier", "subject", "language"}, start.Name.Local) {
 			continue
 		}
 		var element struct {
@@ -478,13 +542,15 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			values.summary = firstNonEmpty(values.summary, cleanSidecarHTML(text))
 		case "publisher":
 			values.publisher = firstNonEmpty(values.publisher, text)
+		case "language":
+			values.language = firstNonEmpty(values.language, text)
 		case "date":
-			if values.year == 0 {
-				values.year = sidecarYear(text)
-			}
+			values.addDate(text)
 		case "identifier":
 			scheme := strings.ToLower(xmlAttr(start, "scheme"))
-			if scheme == "isbn" || strings.HasPrefix(strings.ToLower(text), "urn:isbn:") {
+			if scheme == "asin" {
+				values.asin = firstNonEmpty(values.asin, text)
+			} else if scheme == "isbn" || strings.HasPrefix(strings.ToLower(text), "urn:isbn:") {
 				values.isbn = firstNonEmpty(values.isbn, reSidecarISBNValue.ReplaceAllString(text, ""))
 			}
 		case "subject":
