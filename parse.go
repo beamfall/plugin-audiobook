@@ -470,6 +470,9 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 	if title == "" {
 		return nil, "", false
 	}
+	if discDir == 0 && firstAlbumKey == "" && unrelatedFiles(paths, probes) {
+		return nil, RefusalUntaggedNoPartNumber, true
+	}
 
 	type entry struct {
 		path     string
@@ -1338,6 +1341,29 @@ func commonStemBookTitle(paths []string, author string) string {
 		}
 	}
 	return common
+}
+
+// unrelatedFiles reports whether nothing says that the files of a folder are
+// parts of one book: no track or disc tag, no digit in any name and no word,
+// articles aside, that all the names share. An author's folder of single-file
+// books looks like this ("The Martian.m4b" beside "Artemis.m4b").
+func unrelatedFiles(paths []string, probes map[string]sdk.ParseProbe) bool {
+	var shared map[string]bool
+	for _, path := range paths {
+		tags := probes[path].Tags
+		stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		if track, _ := trackTag(tags); track != "" || discTag(tags) > 0 || strings.ContainsFunc(stem, unicode.IsDigit) {
+			return false
+		}
+		words := map[string]bool{}
+		for _, word := range strings.FieldsFunc(strings.ToLower(stem), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }) {
+			if word != "the" && word != "a" && word != "an" && (shared == nil || shared[word]) {
+				words[word] = true
+			}
+		}
+		shared = words
+	}
+	return len(shared) == 0
 }
 
 func cleanOrdinalStemLabel(stem string) string {
