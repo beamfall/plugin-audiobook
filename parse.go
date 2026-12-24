@@ -591,7 +591,7 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		return strings.Compare(a.path, b.path)
 	})
 
-	folder := folderEvidence(paths[0], dirTags)
+	folder := folderEvidence(named, dirTags)
 	if seq == "" {
 		seq = folder.Sequence
 	}

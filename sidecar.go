@@ -562,22 +562,24 @@ func stripSidecarMarkup(raw string, escaped bool) string {
 // element, and where that ends: -1 when it is never closed.
 func sidecarHiddenEnd(raw string) (int, bool) {
 	if comment, ok := strings.CutPrefix(raw, "<!--"); ok {
-		end := -1
-		// HTML ends a comment at any of these, ">" and "->" only at its start.
-		for _, mark := range []string{"-->", "--!>"} {
-			if i := strings.Index(comment, mark); i >= 0 && (end < 0 || i+len(mark) < end) {
-				end = i + len(mark)
-			}
-		}
+		// ">" and "->" end a comment only at its start.
 		for _, mark := range []string{">", "->"} {
 			if strings.HasPrefix(comment, mark) {
-				end = len(mark)
+				return len("<!--") + len(mark), true
 			}
 		}
-		if end < 0 {
-			return -1, true
+		for end := 0; ; end++ {
+			next := strings.Index(comment[end:], "--")
+			if next < 0 {
+				return -1, true
+			}
+			end += next
+			for _, mark := range []string{"-->", "--!>"} {
+				if strings.HasPrefix(comment[end:], mark) {
+					return len("<!--") + end + len(mark), true
+				}
+			}
 		}
-		return len("<!--") + end, true
 	}
 	tag := activeHTMLTagAt(raw, 0)
 	if tag == "" {

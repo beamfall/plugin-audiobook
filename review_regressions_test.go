@@ -261,6 +261,19 @@ func TestTapeNumbersGroupOneBook(t *testing.T) {
 	}
 }
 
+// One file with a preset name identifies the folder for its other files.
+func TestPresetFolderWithOtherFile(t *testing.T) {
+	const dir = "/Books/Voltaire/Voltaire - Candide (1999)"
+	got, _, _ := New().ParseDirectory(dir, map[string]sdk.ParseProbe{
+		dir + "/00.mp3": {}, dir + "/Candide - Part 01.mp3": {},
+	}, false)
+	for _, name := range []string{"/00.mp3", "/Candide - Part 01.mp3"} {
+		if file := got[dir+name]; file.Title != "Candide" || file.Year != 1999 || file.PartGroup != dir {
+			t.Errorf("%s: %+v", name, file)
+		}
+	}
+}
+
 func TestTapeTitleProtectsOnlyItsOwnSpan(t *testing.T) {
 	for raw, want := range map[string]struct {
 		title string
@@ -301,6 +314,7 @@ func TestSidecarDescriptionDropsActiveMarkup(t *testing.T) {
 	for raw, want := range map[string]string{
 		"I <3 this, 2 < 3 and a < b > c":                           "I <3 this, 2 < 3 and a < b > c",
 		"Tom &amp; Jerry &lt;3":                                    "Tom & Jerry <3",
+		"One<!-- a -- b --!>Two<!-- c --->Three":                   "OneTwoThree",
 		"One<!-->Two<!---->Three":                                  "OneTwoThree",
 		"<script>x = '<!--'</script>Prose":                         "Prose",
 		"<!-- <script> -->Prose":                                   "Prose",
@@ -319,11 +333,11 @@ func TestSidecarDescriptionDropsActiveMarkup(t *testing.T) {
 
 // Markup left open many times must not rescan the whole description each time.
 func TestCleanSidecarHTMLIsLinear(t *testing.T) {
-	for _, unit := range []string{"<a \"", "<!--", "&lt;!--", "&lt;script&gt;", "<![CDATA[", "<script", "<", "<p>"} {
+	for _, unit := range []string{"<a \"", "<!--", "&lt;!--", "&lt;script&gt;", "<![CDATA[", "<script", "<", "<p>", "<!--x-->", "<!---"} {
 		raw := strings.Repeat(unit, maxSidecarBytes/len(unit))
 		start := time.Now()
 		cleanSidecarHTML(raw)
-		if took := time.Since(start); took > 10*time.Second {
+		if took := time.Since(start); took > 5*time.Second {
 			t.Errorf("%q repeated took %v", unit, took)
 		}
 	}
