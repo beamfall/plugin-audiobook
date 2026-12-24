@@ -220,3 +220,25 @@ func TestSidecarOPFInnerXMLSpacingAndDigitGatedSeries(t *testing.T) {
 		t.Fatalf("series relations = %+v", series)
 	}
 }
+
+func TestLocalSidecarIgnoresByteOrderMark(t *testing.T) {
+	book := filepath.Join(t.TempDir(), "Author", "Book")
+	if err := os.MkdirAll(book, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"book.m4b":      "",
+		"metadata.json": "\ufeff{\"title\":\"The Title\"}",
+		"desc.txt":      "\ufeffA story.\r\n",
+		"reader.txt":    "\ufeffStephen Fry\r\n",
+	} {
+		if err := os.WriteFile(filepath.Join(book, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := LocalSidecar(filepath.Join(book, "book.m4b"))
+	if got.Unreadable || got.Title != "The Title" || got.Summary != "A story." ||
+		!slices.Contains(got.MediaFields, SidecarField{Name: "narrator", Text: "Stephen Fry"}) {
+		t.Fatalf("LocalSidecar = %+v", got)
+	}
+}

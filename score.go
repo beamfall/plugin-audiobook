@@ -173,6 +173,20 @@ func noCorroborationScore(title float64) float64 {
 }
 
 func titleScore(parsedTitle, candTitle string) float64 {
+	// "Pride & Prejudice" and "Pride and Prejudice" are one title.
+	return bothApostrophes(titleSimilarity, strings.ReplaceAll(parsedTitle, "&", " and "), strings.ReplaceAll(candTitle, "&", " and "))
+}
+
+var dropApostrophes = strings.NewReplacer("'", "", "\u2019", "", "\u2018", "", "\u02bc", "", "`", "")
+
+// bothApostrophes scores a against b with an apostrophe as a word break, as in
+// a folder named "Ender_s Game", and with it dropped, as in "Enders Game". It
+// returns the better score.
+func bothApostrophes(score func(a, b string) float64, a, b string) float64 {
+	return max(score(a, b), score(dropApostrophes.Replace(a), dropApostrophes.Replace(b)))
+}
+
+func titleSimilarity(parsedTitle, candTitle string) float64 {
 	a := normalizeText(parsedTitle)
 	b := normalizeText(candTitle)
 	if a == "" || b == "" {
@@ -237,6 +251,10 @@ func creditScore(person, summary, title string, labels ...*regexp.Regexp) (float
 }
 
 func personMentionScore(person, candidateText string) float64 {
+	return bothApostrophes(mentionSimilarity, person, candidateText)
+}
+
+func mentionSimilarity(person, candidateText string) float64 {
 	normPerson := normalizeText(person)
 	normText := normalizeText(candidateText)
 	if normPerson == "" || normText == "" {

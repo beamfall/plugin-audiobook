@@ -414,3 +414,31 @@ func TestScorerAudiobookSignals(t *testing.T) {
 		}
 	})
 }
+
+func TestScorerReadsOneTitleThroughPunctuation(t *testing.T) {
+	for _, tc := range []struct{ parsed, candidate, author, credit string }{
+		{"Enders Game", "Ender's Game", "Orson Scott Card", "Orson Scott Card"},
+		{"The Handmaids Tale", "The Handmaid\u2019s Tale", "Margaret Atwood", "Margaret Atwood"},
+		{"Pride & Prejudice", "Pride and Prejudice", "Jane Austen", "Jane Austen"},
+		{"Ender_s Game", "Ender's Game", "Orson Scott Card", "Orson Scott Card"},
+		{"The Things They Carried", "The Things They Carried", "Tim O Brien", "Tim O'Brien"},
+		{"Salems Lot", "'Salem's Lot", "Stephen King", "Stephen King"},
+		{"The Things They Carried", "The Things They Carried", "Tim OBrien", "Tim O'Brien"},
+		{"Relic", "Relic", "Douglas Preston & Lincoln Child", "Douglas Preston, Lincoln Child"},
+	} {
+		got := audiobook.NewScorer().Score(
+			sdk.Candidate{Title: tc.candidate, Summary: "Written by " + tc.credit},
+			sdk.ParsedMedia{Title: tc.parsed, Hints: map[string]string{"author": tc.author}},
+		)
+		if got != 1 {
+			t.Errorf("%q by %q against %q by %q = %.3f, want 1", tc.parsed, tc.author, tc.candidate, tc.credit, got)
+		}
+	}
+	other := audiobook.NewScorer().Score(
+		sdk.Candidate{Title: "Ender's Shadow", Summary: "Written by Orson Scott Card"},
+		sdk.ParsedMedia{Title: "Enders Game", Hints: map[string]string{"author": "Orson Scott Card"}},
+	)
+	if other >= audiobook.AutoApplyThreshold {
+		t.Errorf("another book by the same author scored %.3f, want below %.2f", other, audiobook.AutoApplyThreshold)
+	}
+}
