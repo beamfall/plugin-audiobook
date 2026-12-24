@@ -254,7 +254,8 @@ func readSidecar(path string) ([]byte, error) {
 	if len(data) > maxSidecarBytes {
 		return nil, errSidecarTooLarge
 	}
-	return data, nil
+	// Windows editors start UTF-8 files with a byte order mark.
+	return bytes.TrimPrefix(data, []byte("\ufeff")), nil
 }
 
 // mergeSidecarValues takes each value from the first source that has it and
