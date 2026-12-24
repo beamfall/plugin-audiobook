@@ -521,12 +521,36 @@ func suppressActiveHTMLMarkdown(text string) string {
 	var out strings.Builder
 	var fenceMarker byte
 	var fenceWidth int
+	// A fence marker inside an active element is that element's content.
+	offset, scanned, hiddenUntil := 0, 0, 0
 	for line := range strings.SplitAfterSeq(text, "\n") {
-		if marker, width, ok := markdownFence(strings.TrimSpace(line)); ok {
+		start := offset
+		offset += len(line)
+		marker, width, ok := markdownFence(strings.TrimSpace(line))
+		if ok && fenceMarker == 0 {
+			for scanned < start {
+				open, tag := nextActiveHTMLOpen(text[:start], scanned)
+				if open < 0 {
+					scanned = start
+					break
+				}
+				end := findHTMLTagEnd(text, open)
+				if end >= 0 && tag != "embed" && !strings.HasSuffix(strings.TrimSpace(text[open:end]), "/>") {
+					end = findActiveHTMLClose(text, end, tag)
+				}
+				if end < 0 {
+					end = len(text)
+				}
+				scanned, hiddenUntil = end, end
+			}
+			ok = start >= hiddenUntil
+		}
+		if ok {
 			if fenceMarker == 0 {
 				fenceMarker, fenceWidth = marker, width
 			} else if marker == fenceMarker && width >= fenceWidth {
 				fenceMarker = 0
+				scanned = offset
 			}
 		} else if fenceMarker != 0 {
 			// Defer these tags to the paragraph-local inline pass. Active

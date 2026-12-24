@@ -184,7 +184,7 @@ func TestSidecarOwnedRelationsAndBundleField(t *testing.T) {
 
 func TestSidecarOPFCDATA(t *testing.T) {
 	got, err := parseOPF([]byte(`<metadata><title><![CDATA[A & B]]></title><description><![CDATA[<p>A</p><p>B</p>]]></description></metadata>`))
-	if err != nil || got.title != "A & B" || got.summary != "A B" {
+	if err != nil || got.title != "A & B" || got.summary != "A\n\nB" {
 		t.Fatalf("CDATA fields: %+v, %v", got, err)
 	}
 }
@@ -206,8 +206,8 @@ func TestSidecarOPFInnerXMLSpacingAndDigitGatedSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := LocalSidecar(filepath.Join(dir, "01.m4b"))
-	if got.Summary != "First paragraph. Second paragraph." {
-		t.Fatalf("Summary = %q, want %q", got.Summary, "First paragraph. Second paragraph.")
+	if want := "First paragraph.\n\nSecond paragraph."; got.Summary != want {
+		t.Fatalf("Summary = %q, want %q", got.Summary, want)
 	}
 	var series []HydrationRelation
 	for _, rel := range got.Relations {

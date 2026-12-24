@@ -257,6 +257,11 @@ func parsePeople(raw, defaultRole string) []personEntry {
 	return entries
 }
 
+var mononyms = map[string]bool{
+	"aristophanes": true, "aristotle": true, "confucius": true, "euripides": true,
+	"plato": true, "socrates": true, "sophocles": true,
+}
+
 func splitPersonCommas(chunk string) []string {
 	rawParts := strings.Split(chunk, ",")
 	parts := make([]string, 0, len(rawParts))
@@ -275,9 +280,12 @@ func splitPersonCommas(chunk string) []string {
 		parts = append(parts, cleaned)
 	}
 	if len(parts) == 2 && !nonPersonPlaceholders[strings.ToLower(parts[0])] && !nonPersonPlaceholders[strings.ToLower(parts[1])] {
-		// A full name beside a mononym is a pair of people. Keep the
-		// inverted surname convention for a single given name or initials.
-		if len(strings.Fields(parts[0])) == 1 && (!strings.Contains(parts[1], " ") || strings.Contains(parts[1], ".")) {
+		// One word on either side is usually "Last, First". Word counts
+		// cannot tell an inverted name from two people, so only a known
+		// mononym beside a full name makes a pair.
+		first, second := len(strings.Fields(parts[0])), len(strings.Fields(parts[1]))
+		pair := mononyms[strings.ToLower(parts[0])] && second > 1 || mononyms[strings.ToLower(parts[1])] && first > 1
+		if (first == 1 || second == 1) && !pair {
 			return []string{parts[0] + ", " + parts[1]}
 		}
 	}

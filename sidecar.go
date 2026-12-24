@@ -393,13 +393,26 @@ func sidecarYear(raw string) int {
 	return 0
 }
 
-// cleanSidecarHTML drops markup from a description, preserves block spacing,
-// and decodes entities.
+// cleanSidecarHTML drops markup from a description and decodes entities,
+// keeping block elements and source lines as paragraph breaks.
 func cleanSidecarHTML(raw string) string {
-	unescaped := html.UnescapeString(raw)
-	spaced := reSidecarBlockTag.ReplaceAllString(unescaped, " ")
-	stripped := reSidecarHTMLTag.ReplaceAllString(spaced, "")
-	return strings.Join(strings.Fields(stripped), " ")
+	spaced := reSidecarBlockTag.ReplaceAllString(raw, "\n")
+	text := html.UnescapeString(reSidecarHTMLTag.ReplaceAllString(spaced, ""))
+	var lines []string
+	blank := false
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" {
+			blank = len(lines) > 0
+			continue
+		}
+		if blank {
+			lines = append(lines, "")
+			blank = false
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // parseOPF reads an OPF package's Dublin Core metadata the way
@@ -437,14 +450,15 @@ func parseOPF(data []byte) (sidecarValues, error) {
 			continue
 		}
 		var element struct {
-			Text  string `xml:",chardata"`
-			Inner string `xml:",innerxml"`
+			Text     string     `xml:",chardata"`
+			Inner    string     `xml:",innerxml"`
+			Children []struct{} `xml:",any"`
 		}
 		if err := decoder.DecodeElement(&element, &start); err != nil {
 			return sidecarValues{}, err
 		}
 		text := strings.TrimSpace(element.Text)
-		if start.Name.Local == "description" && !strings.Contains(element.Inner, "<![CDATA[") {
+		if start.Name.Local == "description" && len(element.Children) > 0 && !strings.Contains(element.Inner, "<![CDATA[") {
 			text = element.Inner
 		}
 		if text == "" {
