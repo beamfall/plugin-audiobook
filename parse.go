@@ -576,8 +576,8 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		} else if e.fnHas {
 			e.ordHas, e.ord = true, e.fnOrd
 		}
-		if numbered {
-			e.ord, e.ordHas = numbers[e.path]
+		if n, ok := numbers[e.path]; numbered && ok {
+			e.ord, e.ordHas = n, true
 		}
 	}
 
@@ -630,6 +630,16 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		if discDir > 0 {
 			idx = discDir*discStride + i + 1
 		}
+		// A part's own tags outrank the ones the folder shares.
+		partHints := scoringHints(folderName{}, probes[e.path].Tags)
+		if partHints == nil {
+			partHints = maps.Clone(hints)
+		}
+		for key, value := range hints {
+			if partHints[key] == "" {
+				partHints[key] = value
+			}
+		}
 		parsed := sdk.ParsedMedia{
 			Class:     ClassAudiobook,
 			Title:     title,
@@ -637,7 +647,7 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 			Year:      year,
 			Index:     idx,
 			PartGroup: groupKey,
-			Hints:     maps.Clone(hints),
+			Hints:     partHints,
 		}
 		setFolderIDs(&parsed, ids)
 		out[e.path] = parsed
@@ -787,8 +797,9 @@ func directoryTapes(paths []string) map[string]int {
 
 // directoryNumbers returns the track tags of a folder's files, or else the
 // leading numbers of their names, when those alone order a folder with tape
-// numbers in its names: none repeats and no file with a tape lacks one. Tracks
-// that restart on each tape repeat, so there the tapes decide.
+// numbers in its names: none repeats, every file has a tag, or every file with
+// a tape has a leading number. Tracks that restart on each tape repeat, so
+// there the tapes decide.
 func directoryNumbers(paths []string, probes map[string]sdk.ParseProbe) (map[string]int, bool) {
 	stem := func(path string) string {
 		return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -805,17 +816,19 @@ func directoryNumbers(paths []string, probes map[string]sdk.ParseProbe) (map[str
 		}
 		return atoi(m[1]), true
 	}
-	for _, number := range []func(string) (int, bool){track, leading} {
+	for i, number := range []func(string) (int, bool){track, leading} {
 		numbers, seen, tapes, unique := map[string]int{}, map[int]bool{}, false, true
 		for _, path := range paths {
 			_, tape := stemTape(stem(path))
 			tapes = tapes || tape > 0
 			n, ok := number(path)
-			if ok {
-				numbers[path] = n
+			if !ok {
+				unique = unique && i > 0 && tape == 0
+				continue
 			}
-			unique = unique && (ok || tape == 0) && (!ok || !seen[n])
-			seen[n] = seen[n] || ok
+			unique = unique && !seen[n]
+			seen[n] = true
+			numbers[path] = n
 		}
 		if tapes && unique {
 			return numbers, true

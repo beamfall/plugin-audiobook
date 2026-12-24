@@ -174,10 +174,8 @@ func sidecarFiles(mediaPath string) (map[string]string, error) {
 	if entries, err = listSidecarFolder(work); err != nil {
 		return nil, err
 	}
-	edition := folderAbridgement(filepath.Base(book))
 	if slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
-		other := folderAbridgement(entry.Name())
-		return entry.IsDir() && other != "" && other != edition
+		return entry.IsDir() && entry.Name() != filepath.Base(book) && folderAbridgement(entry.Name()) != ""
 	}) {
 		return nil, nil
 	}
