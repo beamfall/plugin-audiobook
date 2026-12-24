@@ -171,6 +171,9 @@ func parseFile(path string, probe sdk.ParseProbe, context sdk.ParseContext) (sdk
 		folderTitle = cleanBookFolderTitle(leafFolder, author, bookParentFolder(dir, parsed.Sequence))
 		isAuthorFolder = folderIsAuthor(folderTitle, tags)
 	}
+	if book, ok := generatedBook(path); ok && parsed.Title == "" {
+		parsed.Title = book.Title
+	}
 	if parsed.Title == "" {
 		// No album tag: the leaf folder usually names the book (the
 		// "Author/Series ##/Title/" convention). Two exceptions fall back to the
@@ -431,6 +434,8 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 		title = cleanBookFolderTitle(leafFolder, "", parentFolder)
 	} else if firstAlbumKey != "" {
 		title = albumTitles[firstAlbumKey]
+	} else if generated, ok := generatedBook(paths[0]); ok {
+		title = generated.Title
 	} else {
 		folder := cleanBookFolderTitle(leafFolder, dirAuthor, parentFolder)
 		if folder == "" || folderIsAuthor(folder, map[string]string{"artist": dirAuthor}) {

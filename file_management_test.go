@@ -2,6 +2,7 @@ package audiobook
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -144,9 +145,10 @@ func TestPresetFreshScan(t *testing.T) {
 		check := func(year, part int, series, sequence string) {
 			t.Helper()
 			path := tmpl.Render(ctx).Path
+			title := strings.ReplaceAll(ctx.Title, ": ", " - ")
 			got, ok := New().Parse(path, sdk.ParseProbe{})
 			position, _ := normaliseSequence(got.Sequence)
-			if !ok || got.Title != ctx.Title || got.Year != year || got.Index != part || position != sequence {
+			if !ok || got.Title != title || got.Year != year || got.Index != part || position != sequence {
 				t.Errorf("fresh parse of %q: %+v", path, got)
 			}
 			relations := MapHydration(nil, path).Relations
@@ -159,6 +161,28 @@ func TestPresetFreshScan(t *testing.T) {
 			}
 		}
 		check(1969, 0, "", "")
+		ctx.Title = "Dune: Messiah"
+		check(1969, 0, "", "")
+		if folder := folderEvidence(tmpl.Render(ctx).Path, nil); folder.Title != "Dune - Messiah" || folder.Subtitle != "" {
+			t.Errorf("split generated title: %+v", folder)
+		}
+		ctx.PartOrdinal = "2"
+		check(1969, 2, "", "")
+		parts := map[string]sdk.ParseProbe{}
+		for _, part := range []string{"1", "2"} {
+			ctx.PartOrdinal = part
+			parts[tmpl.Render(ctx).Path] = sdk.ParseProbe{}
+		}
+		grouped, _, _ := New().ParseDirectory(filepath.Dir(tmpl.Render(ctx).Path), parts, false)
+		for path, got := range grouped {
+			if got.Title != "Dune - Messiah" {
+				t.Errorf("directory parse of %q: %+v", path, got)
+			}
+		}
+		if len(grouped) != len(parts) {
+			t.Errorf("directory parse grouped %d of %d parts", len(grouped), len(parts))
+		}
+		ctx.PartOrdinal = ""
 		if preset.Default {
 			ctx.Title, ctx.Year, ctx.PartOrdinal = "Edgedancer", "2016", "1"
 			ctx.MediaFields["narrator"] = "Kate Reading"

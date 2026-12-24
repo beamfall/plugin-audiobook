@@ -31,17 +31,22 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 				FixedNames: []string{"cover.jpg", "cover.jpeg", "cover.png", "cover.webp", "folder.jpg"},
 				Extensions: []string{"jpg", "jpeg", "png", "webp"},
 			},
-			{
-				Kind:       "metadata",
-				MatchMode:  "folder-fixed",
-				FixedNames: []string{sidecarMetadataJSON, sidecarMetadataOPF, sidecarDescription, sidecarReader},
-				Extensions: []string{"json", "opf", "txt"},
-			},
+			// Ahead of the fixed names, so "book.opf" beside "book.m4b" is
+			// renamed with it.
 			{
 				Kind:            "metadata",
 				MatchMode:       "stem-exact",
 				Extensions:      []string{"opf"},
 				RenameWithMedia: true,
+			},
+			// The host matches folder files by exact name only and claims them
+			// only while the folder holds one book. LocalSidecar also reads any
+			// other ".opf", which no match mode can express.
+			{
+				Kind:       "metadata",
+				MatchMode:  "folder-fixed",
+				FixedNames: []string{sidecarMetadataJSON, sidecarMetadataOPF, "book.opf", "content.opf", sidecarDescription, sidecarReader},
+				Extensions: []string{"json", "opf", "txt"},
 			},
 			{
 				Kind:            "auxiliary",
