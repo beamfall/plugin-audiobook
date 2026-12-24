@@ -3,6 +3,7 @@ package audiobook
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +86,23 @@ func TestFileManagementConformance(t *testing.T) {
 			WantMissingRequired: true,
 		},
 	})
+}
+
+func TestFolderRulesCoverEveryOPF(t *testing.T) {
+	var patterns []string
+	for _, rule := range Bundle().FileManagement.CompanionSidecars {
+		if rule.MatchMode == "folder-fixed" {
+			patterns = append(patterns, rule.FixedNames...)
+		}
+	}
+	for _, name := range []string{sidecarMetadataOPF, "book.opf", "dune messiah.opf"} {
+		if !slices.ContainsFunc(patterns, func(pattern string) bool {
+			ok, err := filepath.Match(pattern, name)
+			return err == nil && ok
+		}) {
+			t.Errorf("no folder rule matches %q in %q", name, patterns)
+		}
+	}
 }
 
 func TestPresetAuthorRoleRoundTrip(t *testing.T) {
@@ -187,12 +205,13 @@ func TestPresetFreshScan(t *testing.T) {
 			ctx.Title, ctx.Year, ctx.PartOrdinal = "Edgedancer", "2016", "1"
 			ctx.MediaFields["narrator"] = "Kate Reading"
 			ctx.MediaFields["author"] = "Brandon Sanderson"
-			for _, sequence := range []string{"2.5", ""} {
-				const series = "The Stormlight Archive"
-				ctx.Relations[RelationContainsBook] = filetemplate.RelationValue{
-					Title: series, Attrs: map[string]string{AttributeSequence: sequence},
+			for _, series := range []string{"The Stormlight Archive", "86"} {
+				for _, sequence := range []string{"2.5", ""} {
+					ctx.Relations[RelationContainsBook] = filetemplate.RelationValue{
+						Title: series, Attrs: map[string]string{AttributeSequence: sequence},
+					}
+					check(2016, 1, series, sequence)
 				}
-				check(2016, 1, series, sequence)
 			}
 		}
 	}

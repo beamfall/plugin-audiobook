@@ -431,6 +431,9 @@ func TestBundleMediaFieldsAndGoogleBooksMetadataMappings(t *testing.T) {
 		t.Fatal("google-books scraper missing")
 	}
 	fieldMap := b.Scrapers[idx].FieldMap
+	if path, ok := fieldMap["media.author"]; ok {
+		t.Errorf("google-books FieldMap maps media.author to %q, which holds one of the authors", path)
+	}
 	for k, wantPath := range map[string]string{
 		"media.subtitle": "volumeInfo.subtitle",
 		"media.language": "volumeInfo.language",

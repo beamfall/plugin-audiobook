@@ -39,13 +39,12 @@ func fileManagementSpec() *sdk.FileManagementSpec {
 				Extensions:      []string{"opf"},
 				RenameWithMedia: true,
 			},
-			// The host matches folder files by exact name only and claims them
-			// only while the folder holds one book. LocalSidecar also reads any
-			// other ".opf", which no match mode can express.
+			// The host claims folder files only while the folder holds one book.
+			// LocalSidecar reads any ".opf", so a glob covers them.
 			{
 				Kind:       "metadata",
 				MatchMode:  "folder-fixed",
-				FixedNames: []string{sidecarMetadataJSON, sidecarMetadataOPF, "book.opf", "content.opf", sidecarDescription, sidecarReader},
+				FixedNames: []string{sidecarMetadataJSON, "*.opf", sidecarDescription, sidecarReader},
 				Extensions: []string{"json", "opf", "txt"},
 			},
 			{

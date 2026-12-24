@@ -364,7 +364,9 @@ func Bundle() sdk.Bundle {
 				// {"items": [{id, volumeInfo: {title, subtitle, description, publishedDate,
 				// language, authors:[…], categories:[…], imageLinks:{thumbnail}}}, …]}. The
 				// chosen item's id feeds GET /volumes/{id} (same volumeInfo
-				// shape), so one FieldMap serves both legs.
+				// shape), so one FieldMap serves both legs. media.author is not
+				// mapped: a FieldMap path reads one scalar, and writing back only
+				// the first of several authors would drop the rest.
 				ID:              "google-books",
 				DisplayName:     sdk.L("Google Books"),
 				Kind:            "http-json",
@@ -378,7 +380,6 @@ func Bundle() sdk.Bundle {
 				LookupTemplate:  "/volumes/{id}",
 				FieldMap: map[string]string{
 					"title":          "volumeInfo.title",
-					"media.author":   "volumeInfo.authors.0",
 					"summary":        "volumeInfo.description",
 					"media.subtitle": "volumeInfo.subtitle",
 					"media.language": "volumeInfo.language",
