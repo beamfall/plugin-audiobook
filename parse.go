@@ -391,7 +391,8 @@ func multiFileRefusal(path string, probe sdk.ParseProbe, parsed sdk.ParsedMedia)
 // ParseDirectory evaluates all non-image media files in a flat directory together.
 // It groups a folder of audio files into one ordered book even with partial tags,
 // author-prefixed or noise-suffixed folders, or mixed numbered/unnumbered names,
-// refusing only when files declare two or more distinct conflicting album tags.
+// refusing when files declare two or more distinct conflicting album tags, or
+// when no tag, number or shared word ties them together (unrelatedFiles).
 // When hasMediaSubdirs is true (disc subdirs alongside loose files) or fewer
 // than two files exist, handled=false delegates back to per-file context parsing.
 func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, hasMediaSubdirs bool) (map[string]sdk.ParsedMedia, string, bool) {
