@@ -391,7 +391,8 @@ func multiFileRefusal(path string, probe sdk.ParseProbe, parsed sdk.ParsedMedia)
 // ParseDirectory evaluates all non-image media files in a flat directory together.
 // It groups a folder of audio files into one ordered book even with partial tags,
 // author-prefixed or noise-suffixed folders, or mixed numbered/unnumbered names,
-// refusing only when files declare two or more distinct conflicting album tags.
+// refusing when files declare two or more distinct conflicting album tags, or
+// when no tag, number or shared word ties them together (unrelatedFiles).
 // When hasMediaSubdirs is true (disc subdirs alongside loose files) or fewer
 // than two files exist, handled=false delegates back to per-file context parsing.
 func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, hasMediaSubdirs bool) (map[string]sdk.ParsedMedia, string, bool) {
@@ -469,6 +470,9 @@ func (p *Parser) ParseDirectory(dir string, probes map[string]sdk.ParseProbe, ha
 	}
 	if title == "" {
 		return nil, "", false
+	}
+	if discDir == 0 && firstAlbumKey == "" && unrelatedFiles(paths, probes) {
+		return nil, RefusalUntaggedNoPartNumber, true
 	}
 
 	type entry struct {
@@ -1338,6 +1342,29 @@ func commonStemBookTitle(paths []string, author string) string {
 		}
 	}
 	return common
+}
+
+// unrelatedFiles reports whether nothing says that the files of a folder are
+// parts of one book: no track or disc tag, no digit in any name and no word,
+// articles aside, that all the names share. An author's folder of single-file
+// books looks like this ("The Martian.m4b" beside "Artemis.m4b").
+func unrelatedFiles(paths []string, probes map[string]sdk.ParseProbe) bool {
+	var shared map[string]bool
+	for _, path := range paths {
+		tags := probes[path].Tags
+		stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		if track, _ := trackTag(tags); track != "" || discTag(tags) > 0 || strings.ContainsFunc(stem, unicode.IsDigit) {
+			return false
+		}
+		words := map[string]bool{}
+		for _, word := range strings.FieldsFunc(strings.ToLower(stem), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }) {
+			if word != "the" && word != "a" && word != "an" && (shared == nil || shared[word]) {
+				words[word] = true
+			}
+		}
+		shared = words
+	}
+	return len(shared) == 0
 }
 
 func cleanOrdinalStemLabel(stem string) string {

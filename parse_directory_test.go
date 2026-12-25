@@ -429,3 +429,33 @@ func TestParseDirectoryPreservesFolderMetadataAndGuardsDiscStems(t *testing.T) {
 		t.Fatalf("folder ASIN hint was not suppressed by iTunes ASIN tag: %+v", parsed.Hints)
 	}
 }
+
+// Single-file books side by side in an author or library folder are not the
+// parts of one book named after that folder.
+func TestParseDirectoryRefusesUnrelatedUnnumberedFiles(t *testing.T) {
+	for dir, names := range map[string][]string{
+		"/lib/Andy Weir":  {"The Martian.m4b", "Artemis.m4b", "The Egg.m4b"},
+		"/srv/audiobooks": {"Dune.m4b", "Emma.m4b"},
+	} {
+		probes := map[string]sdk.ParseProbe{}
+		for _, name := range names {
+			probes[dir+"/"+name] = sdk.ParseProbe{HasAudio: true, Tags: map[string]string{"title": strings.TrimSuffix(name, ".m4b")}}
+		}
+		results, reason, handled := New().ParseDirectory(dir, probes, false)
+		if !handled || results != nil || reason != RefusalUntaggedNoPartNumber {
+			t.Errorf("%s: got (%v, %q, %v), want a refusal", dir, results, reason, handled)
+		}
+	}
+	// Any sign of one book keeps the files together.
+	for name, probes := range map[string]map[string]sdk.ParseProbe{
+		"shared name":  {"/lib/A/Dune/Dune Intro.mp3": {}, "/lib/A/Dune/Dune Credits.mp3": {}},
+		"one number":   {"/lib/A/Dune/Arrival.mp3": {}, "/lib/A/Dune/Credits.mp3": {}, "/lib/A/Dune/Part 1.mp3": {}},
+		"shared album": {"/lib/A/Dune/Arrival.mp3": {Tags: map[string]string{"album": "Dune"}}, "/lib/A/Dune/Credits.mp3": {}},
+		"track tag":    {"/lib/A/Dune/Arrival.mp3": {Tags: map[string]string{"track": "1"}}, "/lib/A/Dune/Credits.mp3": {}},
+	} {
+		results, reason, handled := New().ParseDirectory("/lib/A/Dune", probes, false)
+		if !handled || reason != "" || len(results) != len(probes) {
+			t.Errorf("%s: got (%v, %q, %v), want one book", name, results, reason, handled)
+		}
+	}
+}

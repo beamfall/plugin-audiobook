@@ -30,12 +30,18 @@ refused.
 `ParseDirectory` SHALL inspect all non-image audio files of a flat directory together and emit one
 grouped `Media` (`Class = "audiobook"`, shared cleaned `Title`, sequential `Index >= 1`,
 `PartGroup`) unless two or more files declare distinct non-empty `album` tags belonging to different
-books.
+books, or nothing ties the files together: no `album`, `track` or `disc` tag, no number in any name
+and no word that all the names share.
 
 #### Scenario: Partial tags and author-prefixed or noise-suffixed folders
 
 - **WHEN** a flat directory such as `Elton John - Me (Unabridged) [MP3]` holds files with partial `album`/`track` tags, untagged files, or `Disc N` suffixes on matching `album` tags
 - **THEN** `ParseDirectory` emits all files under one grouped book with a cleaned title ordered by `disc`+`track` tags then natural filename sort
+
+#### Scenario: Single-file books side by side
+
+- **WHEN** an author folder holds `The Martian.m4b` and `Artemis.m4b` with no `album` tags
+- **THEN** `ParseDirectory` refuses the folder with its reason instead of emitting one book named after the author
 
 #### Scenario: Conflicting album tags in one folder
 
