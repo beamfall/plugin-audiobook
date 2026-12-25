@@ -1,6 +1,7 @@
 package audiobook
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -240,5 +241,51 @@ func TestLocalSidecarIgnoresByteOrderMark(t *testing.T) {
 	if got.Unreadable || got.Title != "The Title" || got.Summary != "A story." ||
 		!slices.Contains(got.MediaFields, SidecarField{Name: "narrator", Text: "Stephen Fry"}) {
 		t.Fatalf("LocalSidecar = %+v", got)
+	}
+}
+
+func TestSidecarMetadataJSONSanitizesEncodedAndUnclosedMarkup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		desc string
+		want string
+	}{
+		{
+			name: "named-entity script",
+			desc: "Intro &lt;script&gt;alert(1)&lt;/script&gt; Body",
+			want: "Intro Body",
+		},
+		{
+			name: "numeric-entity script",
+			desc: "Intro &#60;script&#62;alert(1)&#60;/script&#62; Body",
+			want: "Intro Body",
+		},
+		{
+			name: "split entity script",
+			desc: "Intro &lt;scr<b/>ipt&gt;alert(1)&lt;/script&gt; Body",
+			want: "Intro Body",
+		},
+		{
+			name: "encoded iframe",
+			desc: `Intro &lt;iframe src="x"&gt;hidden&lt;/iframe&gt; Body`,
+			want: "Intro Body",
+		},
+		{
+			name: "raw unclosed script",
+			desc: "Intro <script>alert(1)",
+			want: "Intro",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"description": tc.desc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := writeSidecarFiles(t, map[string]string{"metadata.json": string(body)})
+			got := LocalSidecar(path)
+			if got.Unreadable || got.Summary != tc.want {
+				t.Fatalf("Summary = %q (unreadable=%v), want %q", got.Summary, got.Unreadable, tc.want)
+			}
+		})
 	}
 }

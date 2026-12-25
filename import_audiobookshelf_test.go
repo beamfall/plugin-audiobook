@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -310,5 +311,29 @@ func TestOpenAudiobookshelfImportRejectsNonRegularFile(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := openAudiobookshelfImport(dir); err == nil {
 		t.Fatal("openAudiobookshelfImport(dir) succeeded, want non-regular file error")
+	}
+}
+
+func TestWholeSeconds(t *testing.T) {
+	maxInt := int(^uint(0) >> 1)
+	for _, tc := range []struct {
+		name  string
+		input float64
+		want  int
+	}{
+		{name: "NaN", input: math.NaN(), want: 0},
+		{name: "+Inf", input: math.Inf(1), want: 0},
+		{name: "-Inf", input: math.Inf(-1), want: 0},
+		{name: "negative", input: -1.5, want: 0},
+		{name: "negative zero", input: math.Copysign(0, -1), want: 0},
+		{name: "zero", input: 0, want: 0},
+		{name: "truncates fraction", input: 91.9, want: 91},
+		{name: "exact integer", input: 3600, want: 3600},
+		{name: "at maxInt", input: float64(maxInt), want: maxInt},
+		{name: "large finite clamps", input: math.MaxFloat64, want: maxInt},
+	} {
+		if got := wholeSeconds(tc.input); got != tc.want {
+			t.Errorf("wholeSeconds(%s = %v) = %d, want %d", tc.name, tc.input, got, tc.want)
+		}
 	}
 }
