@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -813,7 +814,7 @@ func (p audiobookshelfProgress) foreignItem(paths map[string]string) (sdk.Foreig
 }
 
 func wholeSeconds(value float64) int {
-	if value <= 0 {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 {
 		return 0
 	}
 	maxInt := int(^uint(0) >> 1)
